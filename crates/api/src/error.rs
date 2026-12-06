@@ -1,0 +1,54 @@
+use axum::Json;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use redixer_core::ValidationError;
+use serde::Serialize;
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum ApiError {
+    #[error(transparent)]
+    Validation(#[from] ValidationError),
+    #[error("link not found")]
+    NotFound,
+    #[error("{0}")]
+    Conflict(String),
+    #[error("link has expired")]
+    Gone,
+    #[error(transparent)]
+    Database(#[from] sqlx::Error),
+    #[error("internal server error")]
+    Internal,
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let (status, message) = match self {
+            Self::Validation(error) => (StatusCode::BAD_REQUEST, error.to_string()),
+            Self::NotFound => (StatusCode::NOT_FOUND, "link not found".to_owned()),
+            Self::Conflict(message) => (StatusCode::CONFLICT, message),
+            Self::Gone => (StatusCode::GONE, "link has expired".to_owned()),
+            Self::Database(error) => {
+                tracing::error!(error = %error, "database error");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "internal server error".to_owned(),
+                )
+            }
+            Self::Internal => {
+                tracing::error!("internal error");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "internal server error".to_owned(),
+                )
+            }
+        };
+
+        (status, Json(ErrorBody { error: message })).into_response()
+    }
+}
+
+#[derive(Serialize)]
+struct ErrorBody {
+    error: String,
+}

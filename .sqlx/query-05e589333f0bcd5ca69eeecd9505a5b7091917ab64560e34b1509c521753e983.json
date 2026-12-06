@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO links (id, code, target_url)\n        VALUES (1, '100000', 'https://example.com/alias')\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "05e589333f0bcd5ca69eeecd9505a5b7091917ab64560e34b1509c521753e983"
+}

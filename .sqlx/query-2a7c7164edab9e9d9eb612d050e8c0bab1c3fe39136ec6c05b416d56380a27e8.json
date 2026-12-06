@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE links\n        SET deleted_at = now()\n        WHERE code = $1 AND deleted_at IS NULL\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2a7c7164edab9e9d9eb612d050e8c0bab1c3fe39136ec6c05b416d56380a27e8"
+}

@@ -1,0 +1,147 @@
+use chrono::{DateTime, Utc};
+use redixer_core::Link;
+use redixer_core::short_code::{encode_base62, is_reserved_alias};
+use sqlx::PgPool;
+
+use crate::error::ApiError;
+
+const GENERATED_CODE_ATTEMPTS: usize = 5;
+
+pub async fn create_link(
+    pool: &PgPool,
+    target_url: &str,
+    alias: Option<&str>,
+    expires_at: Option<DateTime<Utc>>,
+) -> Result<Link, ApiError> {
+    if let Some(alias) = alias {
+        return sqlx::query_as!(
+            Link,
+            r#"
+            INSERT INTO links (code, target_url, expires_at)
+            VALUES ($1, $2, $3)
+            RETURNING id, code, target_url, created_at, expires_at, deleted_at
+            "#,
+            alias,
+            target_url,
+            expires_at,
+        )
+        .fetch_one(pool)
+        .await
+        .map_err(map_insert_error);
+    }
+
+    create_with_generated_code(pool, target_url, expires_at).await
+}
+
+async fn create_with_generated_code(
+    pool: &PgPool,
+    target_url: &str,
+    expires_at: Option<DateTime<Utc>>,
+) -> Result<Link, ApiError> {
+    for _ in 0..GENERATED_CODE_ATTEMPTS {
+        // `nextval` is inferred as nullable by sqlx; `!` documents the invariant.
+        let id: i64 = sqlx::query_scalar!(r#"SELECT nextval('links_id_seq') AS "id!""#)
+            .fetch_one(pool)
+            .await?;
+
+        // Sequence values are always positive.
+        let code = encode_base62(id as u64);
+        if is_reserved_alias(&code) {
+            continue;
+        }
+
+        let result = sqlx::query_as!(
+            Link,
+            r#"
+            INSERT INTO links (id, code, target_url, expires_at)
+            VALUES ($1, $2, $3, $4)
+            RETURNING id, code, target_url, created_at, expires_at, deleted_at
+            "#,
+            id,
+            code,
+            target_url,
+            expires_at,
+        )
+        .fetch_one(pool)
+        .await;
+
+        match result {
+            Ok(link) => return Ok(link),
+            // A custom alias may already own this generated code.
+            Err(error) if is_code_conflict(&error) => continue,
+            Err(error) => return Err(error.into()),
+        }
+    }
+
+    // Extremely unlikely, but do not spin forever if the sequence is in a bad state.
+    Err(ApiError::Internal)
+}
+
+pub async fn find_link(pool: &PgPool, code: &str) -> Result<Option<Link>, sqlx::Error> {
+    sqlx::query_as!(
+        Link,
+        r#"
+        SELECT id, code, target_url, created_at, expires_at, deleted_at
+        FROM links
+        WHERE code = $1 AND deleted_at IS NULL
+        "#,
+        code,
+    )
+    .fetch_optional(pool)
+    .await
+}
+
+#[derive(Debug)]
+pub struct RedirectTarget {
+    pub target_url: String,
+    pub expires_at: Option<DateTime<Utc>>,
+}
+
+pub async fn find_redirect(
+    pool: &PgPool,
+    code: &str,
+) -> Result<Option<RedirectTarget>, sqlx::Error> {
+    sqlx::query_as!(
+        RedirectTarget,
+        r#"
+        SELECT target_url, expires_at
+        FROM links
+        WHERE code = $1 AND deleted_at IS NULL
+        "#,
+        code,
+    )
+    .fetch_optional(pool)
+    .await
+}
+
+/// Returns `true` when an active link was deleted.
+pub async fn soft_delete(pool: &PgPool, code: &str) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query!(
+        r#"
+        UPDATE links
+        SET deleted_at = now()
+        WHERE code = $1 AND deleted_at IS NULL
+        "#,
+        code,
+    )
+    .execute(pool)
+    .await?;
+
+    Ok(result.rows_affected() == 1)
+}
+
+fn map_insert_error(error: sqlx::Error) -> ApiError {
+    if is_code_conflict(&error) {
+        ApiError::Conflict("alias is already in use".to_owned())
+    } else {
+        ApiError::Database(error)
+    }
+}
+
+fn is_code_conflict(error: &sqlx::Error) -> bool {
+    matches!(
+        error,
+        sqlx::Error::Database(database_error)
+            if database_error.constraint() == Some("links_code_unique")
+    )
+}

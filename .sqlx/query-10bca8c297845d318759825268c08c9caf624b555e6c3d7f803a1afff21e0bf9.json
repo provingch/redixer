@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO links (code, target_url, expires_at)\n        VALUES ('expired', 'https://example.com', now() - interval '1 minute')\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "10bca8c297845d318759825268c08c9caf624b555e6c3d7f803a1afff21e0bf9"
+}
