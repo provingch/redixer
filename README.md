@@ -100,6 +100,24 @@ The API runs migrations on startup. Check it:
 curl http://localhost:8080/health
 ```
 
+### Deploy with Docker Compose
+
+`Dockerfile` builds a small release image with the offline SQL cache, and
+`docker-compose.prod.yml` runs the API, PostgreSQL, and Redis without publishing
+the databases. Create a `.env` next to the compose file:
+
+```bash
+POSTGRES_PASSWORD=<strong-random-password>
+PUBLIC_BASE_URL=http://203.0.113.10:8080
+```
+
+```bash
+docker compose -f docker-compose.prod.yml up -d --build
+```
+
+The API binds to `127.0.0.1:8080`, so put nginx or Caddy in front for public
+traffic and TLS. PostgreSQL and Redis stay on the internal Compose network.
+
 ### Configuration
 
 | Variable | Default | Description |
