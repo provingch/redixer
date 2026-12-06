@@ -1,0 +1,175 @@
+mod common;
+
+use axum::http::StatusCode;
+use common::TestApp;
+use serde_json::json;
+
+#[tokio::test]
+async fn creates_a_link_and_redirects_to_it() {
+    let app = TestApp::spawn().await;
+
+    let created = app
+        .post_json(
+            "/api/links",
+            &json!({ "url": "https://example.com/landing?q=1" }),
+        )
+        .await;
+
+    assert_eq!(created.status, StatusCode::CREATED);
+    let body = created.json();
+    let code = body["code"].as_str().expect("code should be a string");
+    assert_eq!(body["target_url"], "https://example.com/landing?q=1");
+    assert!(
+        body["short_url"]
+            .as_str()
+            .expect("short_url should be a string")
+            .ends_with(code)
+    );
+
+    let redirect = app.get(&format!("/{code}")).await;
+    assert_eq!(redirect.status, StatusCode::FOUND);
+    assert_eq!(
+        redirect.header("location"),
+        Some("https://example.com/landing?q=1")
+    );
+    assert_eq!(redirect.header("cache-control"), Some("no-store"));
+}
+
+#[tokio::test]
+async fn supports_custom_alias_detail_and_delete() {
+    let app = TestApp::spawn().await;
+
+    let created = app
+        .post_json(
+            "/api/links",
+            &json!({ "url": "https://example.com/docs", "alias": "my-docs" }),
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED);
+    assert_eq!(created.json()["code"], "my-docs");
+
+    let detail = app.get("/api/links/my-docs").await;
+    assert_eq!(detail.status, StatusCode::OK);
+    assert_eq!(detail.json()["target_url"], "https://example.com/docs");
+
+    let deleted = app.delete("/api/links/my-docs").await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+
+    let detail_after_delete = app.get("/api/links/my-docs").await;
+    assert_eq!(detail_after_delete.status, StatusCode::NOT_FOUND);
+
+    let redirect_after_delete = app.get("/my-docs").await;
+    assert_eq!(redirect_after_delete.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn rejects_duplicate_aliases() {
+    let app = TestApp::spawn().await;
+    let payload = json!({ "url": "https://example.com", "alias": "taken" });
+
+    let first = app.post_json("/api/links", &payload).await;
+    assert_eq!(first.status, StatusCode::CREATED);
+
+    let second = app.post_json("/api/links", &payload).await;
+    assert_eq!(second.status, StatusCode::CONFLICT);
+    assert_eq!(second.json()["error"], "alias is already in use");
+}
+
+#[tokio::test]
+async fn rejects_invalid_and_internal_urls() {
+    let app = TestApp::spawn().await;
+
+    let invalid = app
+        .post_json("/api/links", &json!({ "url": "not a url" }))
+        .await;
+    assert_eq!(invalid.status, StatusCode::BAD_REQUEST);
+
+    let localhost = app
+        .post_json("/api/links", &json!({ "url": "http://localhost:3000" }))
+        .await;
+    assert_eq!(localhost.status, StatusCode::BAD_REQUEST);
+    assert_eq!(localhost.json()["error"], "destination host is not allowed");
+
+    let private_ip = app
+        .post_json("/api/links", &json!({ "url": "http://10.0.0.5" }))
+        .await;
+    assert_eq!(private_ip.status, StatusCode::BAD_REQUEST);
+
+    let reserved_alias = app
+        .post_json(
+            "/api/links",
+            &json!({ "url": "https://example.com", "alias": "health" }),
+        )
+        .await;
+    assert_eq!(reserved_alias.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn returns_gone_for_expired_links() {
+    let app = TestApp::spawn().await;
+
+    sqlx::query!(
+        r#"
+        INSERT INTO links (code, target_url, expires_at)
+        VALUES ('expired', 'https://example.com', now() - interval '1 minute')
+        "#
+    )
+    .execute(&app.pool)
+    .await
+    .expect("failed to insert expired link");
+
+    let response = app.get("/expired").await;
+
+    assert_eq!(response.status, StatusCode::GONE);
+}
+
+#[tokio::test]
+async fn returns_not_found_for_unknown_codes() {
+    let app = TestApp::spawn().await;
+
+    let response = app.get("/does-not-exist").await;
+
+    assert_eq!(response.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn retries_when_a_generated_code_is_already_an_alias() {
+    let app = TestApp::spawn().await;
+
+    // The first generated code is "100000" (sequence starts at 62^5).
+    // Inserting it as an alias with an explicit, unrelated id forces a retry.
+    sqlx::query!(
+        r#"
+        INSERT INTO links (id, code, target_url)
+        VALUES (1, '100000', 'https://example.com/alias')
+        "#
+    )
+    .execute(&app.pool)
+    .await
+    .expect("failed to insert conflicting alias");
+
+    let created = app
+        .post_json("/api/links", &json!({ "url": "https://example.com/new" }))
+        .await;
+
+    assert_eq!(created.status, StatusCode::CREATED);
+    assert_eq!(created.json()["code"], "100001");
+}
+
+#[tokio::test]
+async fn rejects_expirations_in_the_past() {
+    let app = TestApp::spawn().await;
+
+    let response = app
+        .post_json(
+            "/api/links",
+            &json!({
+                "url": "https://example.com",
+                "expires_at": "2020-01-01T00:00:00Z"
+            }),
+        )
+        .await;
+
+    assert_eq!(response.status, StatusCode::BAD_REQUEST);
+    assert_eq!(response.json()["error"], "expiration must be in the future");
+}
