@@ -8,6 +8,7 @@ use axum::Router;
 use axum::middleware;
 use axum::routing::{get, post};
 
+use crate::metrics;
 use crate::rate_limit;
 use crate::state::AppState;
 
@@ -30,6 +31,9 @@ pub fn router(state: AppState) -> Router {
         .nest("/api", api)
         .route("/", get(home::home))
         .route("/health", get(health::health))
+        .route("/metrics", get(metrics::metrics))
         .route("/{code}", get(redirect::redirect))
+        // Runs after routing, so `MatchedPath` is available for the route label.
+        .layer(middleware::from_fn(metrics::record_http))
         .with_state(state)
 }

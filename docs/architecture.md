@@ -1,7 +1,7 @@
 # Architecture
 
 This document records the design decisions for redixer, including the trade-offs
-we deliberately accepted for Phases 1 through 3.
+we deliberately accepted for Phases 1 through 4.
 
 ## System overview
 
@@ -36,6 +36,10 @@ GET /:code
 worker
   XREADGROUP -> parse events -> aggregate in one transaction
              -> XACK after commit
+
+GET /metrics
+  prometheus -> api -> refresh queue gauges from Redis
+                    -> render counters/histograms/gauges
 ```
 
 The click write is a single Redis `XADD`; the redirect never waits for a
@@ -255,6 +259,77 @@ Analytics is therefore best-effort and at-least-once, while the redirect path is
 kept available. Raw events are retained indefinitely today; a retention job can
 delete rows older than the reporting window using the `clicked_at` index.
 
+## Phase 4: observability
+
+### Metrics pipeline
+
+The API installs a `metrics-exporter-prometheus` recorder at startup and renders
+the scrape output at `GET /metrics`. Handlers and middleware record through the
+lightweight `metrics` facade, so instrumentation stays a few atomic operations
+and does not pull a metrics object through every layer.
+
+Instrumentation is split by concern:
+
+- **HTTP middleware:** one custom `axum` middleware wraps every routed request,
+  records `redixer_http_requests_total` and
+  `redixer_http_request_duration_seconds`, and emits the request span.
+- **Redirect handler:** cache hits, misses, errors, not-found, expired, and click
+  publish outcomes.
+- **Management handlers and limiter:** link creation/deletion, rate-limit
+  rejections, and limiter errors.
+- **Scrape handler:** click-stream gauges, refreshed on demand.
+
+The `route` label comes from axum's `MatchedPath`, so it is the route template
+(`/api/links/{code}`) rather than the concrete path. Codes, client IPs, and URLs
+are deliberately never used as labels. That keeps series cardinality bounded even
+under many links and clients; the trade-off is that per-link drill-down is not
+available from metrics alone.
+
+No `tower-http` metrics layer is used. A small middleware tied to our span and
+slow-request policy was simpler than configuring a generic layer and avoided an
+extra dependency.
+
+### Queue lag without a worker endpoint
+
+The worker does not expose its own HTTP server. Instead, the API's
+`QueueMonitor` reads the click stream when `/metrics` is scraped:
+
+- `XLEN` for the stream length;
+- `XINFO GROUPS` for the group's `pending` and `lag`;
+- `XPENDING` for the oldest pending stream ID, aged against the current clock.
+
+This keeps one scrape target and one place to reach Redis. The cost is that the
+API must be able to run those read-only commands and that queue gauges are only
+as fresh as the scrape interval. A missing stream or consumer group is treated as
+an empty queue (all zeroes) because it only means nothing has been published or
+delivered yet.
+
+Queue reads never touch the redirect path. If Redis is unavailable, the scrape
+logs a warning, skips the queue gauges, and still returns the HTTP and application
+counters. This matches the fail-open policy used elsewhere: monitoring is not a
+reason to make the service unavailable.
+
+### Tracing
+
+Every request runs inside a `http_request` span with `method` and `route`. At
+`RUST_LOG=debug` the middleware emits a completion event with `status` and
+`latency_ms`; at `WARN` it emits a slow-request event when the request takes
+500 ms or more. The worker already logs structured fields for batch sizes,
+malformed events, and database failures.
+
+`/metrics` has no authentication and lives on the same loopback-bound port as the
+API. It is operational data rather than a secret, but a deployment can restrict
+the path at the reverse proxy (or scrape it over a private network) if needed.
+
+### Dashboard
+
+`docs/grafana-dashboard.json` is a versioned dashboard with the Prometheus data
+source as a variable. It covers redirect throughput and cache hit ratio, HTTP
+latency percentiles, link lifecycle, click publishing and rate limiting, and
+stream length/pending/lag/oldest-pending-age. Keeping it in the repository means
+the dashboard evolves with metric names instead of drifting in a Grafana
+instance.
+
 ## URL validation and SSRF hardening
 
 At creation time we validate:
@@ -319,8 +394,9 @@ schema/query drift is caught by `cargo test`.
 - **Phase 3 (done):** click events in Redis Streams, consumer group, pending
   reclaim, `XACK` after commit, graceful shutdown, aggregation tables, stats
   endpoint.
-- **Phase 4:** structured tracing, Prometheus histograms/counters, queue lag,
-  Grafana dashboard.
+- **Phase 4 (done):** `metrics` facade with a Prometheus exporter, custom request
+  middleware, redirect/cache/limiter/link counters, scrape-time queue gauges,
+  structured request spans, and a Grafana dashboard.
 - **Phase 5:** k6 benchmarks for hot cache, cold cache, and link creation;
   compare no-cache vs Redis and sync vs queued click writes.
 - **Phase 6:** frontend, QR codes, API keys, final README, demo GIF, social

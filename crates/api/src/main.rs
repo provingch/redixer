@@ -2,7 +2,7 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use anyhow::Context;
-use redixer_api::{MIGRATOR, build_router, connect_redis};
+use redixer_api::{MIGRATOR, build_router, connect_redis, metrics};
 use redixer_core::Config;
 use sqlx::postgres::PgPoolOptions;
 use tokio::net::TcpListener;
@@ -47,7 +47,9 @@ async fn main() -> anyhow::Result<()> {
         }
     };
 
-    let app = build_router(pool.clone(), config.clone(), redis);
+    let metrics = metrics::install().context("failed to initialize metrics")?;
+
+    let app = build_router(pool.clone(), config.clone(), redis, Some(metrics));
     let listener = TcpListener::bind(config.bind_addr)
         .await
         .context("failed to bind HTTP listener")?;

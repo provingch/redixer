@@ -1,12 +1,14 @@
 #![allow(dead_code)]
 
 use std::net::SocketAddr;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode};
 use http_body_util::BodyExt;
+use metrics_exporter_prometheus::{PrometheusBuilder, PrometheusHandle};
 use redixer_api::{build_router, connect_redis};
 use redixer_core::Config;
 use redixer_core::events::{DEFAULT_CLICK_CONSUMER_GROUP, DEFAULT_CLICK_STREAM_KEY};
@@ -137,7 +139,7 @@ impl TestApp {
             worker_claim_idle_ms: 60_000,
         };
 
-        let router = build_router(pool.clone(), config, redis.clone());
+        let router = build_router(pool.clone(), config, redis.clone(), Some(metrics_handle()));
 
         Self {
             router,
@@ -217,6 +219,20 @@ impl TestApp {
             body: body.to_vec(),
         }
     }
+}
+
+/// Installs the Prometheus recorder once per test binary. Counters accumulate
+/// across tests in the same binary, so assertions should check for presence
+/// rather than exact values.
+fn metrics_handle() -> PrometheusHandle {
+    static HANDLE: OnceLock<PrometheusHandle> = OnceLock::new();
+    HANDLE
+        .get_or_init(|| {
+            PrometheusBuilder::new()
+                .install_recorder()
+                .expect("failed to install test Prometheus recorder")
+        })
+        .clone()
 }
 
 async fn start_redis() -> (String, Option<ContainerAsync<Redis>>) {
@@ -299,6 +315,10 @@ pub struct TestResponse {
 impl TestResponse {
     pub fn json(&self) -> serde_json::Value {
         serde_json::from_slice(&self.body).expect("response body is not valid JSON")
+    }
+
+    pub fn text(&self) -> String {
+        String::from_utf8(self.body.clone()).expect("response body is not valid UTF-8")
     }
 
     pub fn header(&self, name: &str) -> Option<&str> {

@@ -1,12 +1,15 @@
 pub mod cache;
 pub mod clicks;
 pub mod error;
+pub mod metrics;
+pub mod queue;
 pub mod rate_limit;
 pub mod repository;
 pub mod routes;
 pub mod state;
 
 use axum::Router;
+use metrics_exporter_prometheus::PrometheusHandle;
 use redis::aio::ConnectionManager;
 use redixer_core::Config;
 use sqlx::PgPool;
@@ -18,10 +21,19 @@ pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations"
 
 /// Builds the HTTP application. Kept separate from `main` so tests can
 /// exercise the router without binding a TCP port.
-pub fn build_router(pool: PgPool, config: Config, redis: Option<ConnectionManager>) -> Router {
+pub fn build_router(
+    pool: PgPool,
+    config: Config,
+    redis: Option<ConnectionManager>,
+    metrics: Option<PrometheusHandle>,
+) -> Router {
     let state = match redis {
         Some(connection) => AppState::new(pool, config).with_redis(connection),
         None => AppState::new(pool, config),
+    };
+    let state = match metrics {
+        Some(handle) => state.with_metrics(handle),
+        None => state,
     };
 
     routes::router(state)

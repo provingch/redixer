@@ -1,12 +1,14 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use metrics_exporter_prometheus::PrometheusHandle;
 use redis::aio::ConnectionManager;
 use redixer_core::Config;
 use sqlx::PgPool;
 
 use crate::cache::LinkCache;
 use crate::clicks::ClickPublisher;
+use crate::queue::QueueMonitor;
 use crate::rate_limit::RateLimiter;
 
 /// Shared application state.
@@ -24,6 +26,10 @@ pub struct AppState {
     /// `None` when Redis is unavailable; redirects simply stop publishing
     /// click events.
     pub clicks: Option<ClickPublisher>,
+    /// Exposes click-stream backlog through `/metrics`.
+    pub queue: Option<QueueMonitor>,
+    /// `None` when the Prometheus recorder is not installed (tests, tools).
+    pub metrics: Option<PrometheusHandle>,
 }
 
 impl AppState {
@@ -34,7 +40,15 @@ impl AppState {
             cache: None,
             rate_limiter: None,
             clicks: None,
+            queue: None,
+            metrics: None,
         }
+    }
+
+    /// Enables the Prometheus scrape endpoint.
+    pub fn with_metrics(mut self, handle: PrometheusHandle) -> Self {
+        self.metrics = Some(handle);
+        self
     }
 
     /// Enables Redis-backed features. The cache, limiter, and click publisher
@@ -48,6 +62,11 @@ impl AppState {
             connection.clone(),
             self.config.click_stream_key.clone(),
             self.config.click_stream_max_len,
+        ));
+        self.queue = Some(QueueMonitor::new(
+            connection.clone(),
+            self.config.click_stream_key.clone(),
+            self.config.click_consumer_group.clone(),
         ));
         self.rate_limiter = Some(RateLimiter::new(
             connection,
