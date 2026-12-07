@@ -1,7 +1,8 @@
+use std::net::SocketAddr;
 use std::time::Duration;
 
 use anyhow::Context;
-use redixer_api::{MIGRATOR, build_router};
+use redixer_api::{MIGRATOR, build_router, connect_redis};
 use redixer_core::Config;
 use sqlx::postgres::PgPoolOptions;
 use tokio::net::TcpListener;
@@ -30,7 +31,23 @@ async fn main() -> anyhow::Result<()> {
         .await
         .context("failed to run database migrations")?;
 
-    let app = build_router(pool.clone(), config.clone());
+    // Redis is optional at startup: losing the cache and rate limiter degrades
+    // performance, but redirects and the management API keep working.
+    let redis = match connect_redis(&config.redis_url).await {
+        Ok(connection) => {
+            tracing::info!("connected to redis");
+            Some(connection)
+        }
+        Err(error) => {
+            tracing::warn!(
+                error = %error,
+                "redis unavailable; cache and rate limiting are disabled"
+            );
+            None
+        }
+    };
+
+    let app = build_router(pool.clone(), config.clone(), redis);
     let listener = TcpListener::bind(config.bind_addr)
         .await
         .context("failed to bind HTTP listener")?;
@@ -39,10 +56,13 @@ async fn main() -> anyhow::Result<()> {
         .context("failed to read listener address")?;
     tracing::info!(%address, "listening");
 
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await
-        .context("HTTP server failed")?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await
+    .context("HTTP server failed")?;
 
     pool.close().await;
     tracing::info!("shutdown complete");

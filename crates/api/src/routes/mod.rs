@@ -4,18 +4,30 @@ pub mod links;
 pub mod redirect;
 
 use axum::Router;
+use axum::middleware;
 use axum::routing::{get, post};
 
+use crate::rate_limit;
 use crate::state::AppState;
 
-pub fn router() -> Router<AppState> {
-    Router::<AppState>::new()
-        .route("/", get(home::home))
-        .route("/health", get(health::health))
-        .route("/api/links", post(links::create_link))
+pub fn router(state: AppState) -> Router {
+    // Only the management API is rate limited. Redirects are the hot read path
+    // and stay outside this nested router.
+    let api = Router::<AppState>::new()
+        .route("/links", post(links::create_link))
         .route(
-            "/api/links/{code}",
+            "/links/{code}",
             get(links::get_link).delete(links::delete_link),
         )
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            rate_limit::enforce,
+        ));
+
+    Router::<AppState>::new()
+        .nest("/api", api)
+        .route("/", get(home::home))
+        .route("/health", get(health::health))
         .route("/{code}", get(redirect::redirect))
+        .with_state(state)
 }

@@ -1,7 +1,7 @@
 mod common;
 
 use axum::http::StatusCode;
-use common::TestApp;
+use common::{TestApp, TestOptions, unique_client_key, unique_code};
 use serde_json::json;
 
 #[tokio::test]
@@ -171,6 +171,91 @@ async fn retries_when_a_generated_code_is_already_an_alias() {
 
     assert_eq!(created.status, StatusCode::CREATED);
     assert_eq!(created.json()["code"], "100001");
+}
+
+#[tokio::test]
+async fn caches_redirects_and_invalidates_on_delete() {
+    let app = TestApp::spawn_with_redis().await;
+    let code = unique_code("cache");
+
+    let created = app
+        .post_json(
+            "/api/links",
+            &json!({ "url": "https://example.com/original", "alias": code }),
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED);
+
+    let first = app.get(&format!("/{code}")).await;
+    assert_eq!(first.status, StatusCode::FOUND);
+    assert_eq!(
+        first.header("location"),
+        Some("https://example.com/original")
+    );
+
+    // Change the row behind the API. A cache hit must still serve the old
+    // target, proving the second redirect did not read PostgreSQL.
+    sqlx::query!(
+        "UPDATE links SET target_url = $1 WHERE code = $2",
+        "https://example.com/updated",
+        code.as_str(),
+    )
+    .execute(&app.pool)
+    .await
+    .expect("failed to update link");
+
+    let cached = app.get(&format!("/{code}")).await;
+    assert_eq!(cached.status, StatusCode::FOUND);
+    assert_eq!(
+        cached.header("location"),
+        Some("https://example.com/original")
+    );
+
+    let deleted = app.delete(&format!("/api/links/{code}")).await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+
+    let after_delete = app.get(&format!("/{code}")).await;
+    assert_eq!(after_delete.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn rate_limits_api_requests_per_client() {
+    let app = TestApp::spawn_with(TestOptions {
+        redis: true,
+        rate_limit_capacity: 2,
+        rate_limit_refill_per_second: 0.001,
+        ..TestOptions::default()
+    })
+    .await;
+    let client = unique_client_key();
+    let uri = "/api/links/does-not-exist";
+
+    let first = app.get_with_header(uri, "x-real-ip", &client).await;
+    assert_eq!(first.status, StatusCode::NOT_FOUND);
+
+    let second = app.get_with_header(uri, "x-real-ip", &client).await;
+    assert_eq!(second.status, StatusCode::NOT_FOUND);
+
+    let third = app.get_with_header(uri, "x-real-ip", &client).await;
+    assert_eq!(third.status, StatusCode::TOO_MANY_REQUESTS);
+    assert!(third.header("retry-after").is_some());
+    assert_eq!(third.json()["error"], "rate limit exceeded");
+}
+
+#[tokio::test]
+async fn does_not_rate_limit_redirects() {
+    let app = TestApp::spawn_with(TestOptions {
+        redis: true,
+        rate_limit_capacity: 1,
+        rate_limit_refill_per_second: 0.001,
+        ..TestOptions::default()
+    })
+    .await;
+
+    for _ in 0..5 {
+        let response = app.get("/missing-code").await;
+        assert_eq!(response.status, StatusCode::NOT_FOUND);
+    }
 }
 
 #[tokio::test]

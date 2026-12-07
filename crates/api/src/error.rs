@@ -1,5 +1,5 @@
 use axum::Json;
-use axum::http::StatusCode;
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use redixer_core::ValidationError;
 use serde::Serialize;
@@ -15,6 +15,8 @@ pub enum ApiError {
     Conflict(String),
     #[error("link has expired")]
     Gone,
+    #[error("rate limit exceeded")]
+    RateLimited { retry_after_seconds: u64 },
     #[error(transparent)]
     Database(#[from] sqlx::Error),
     #[error("internal server error")]
@@ -28,6 +30,23 @@ impl IntoResponse for ApiError {
             Self::NotFound => (StatusCode::NOT_FOUND, "link not found".to_owned()),
             Self::Conflict(message) => (StatusCode::CONFLICT, message),
             Self::Gone => (StatusCode::GONE, "link has expired".to_owned()),
+            Self::RateLimited {
+                retry_after_seconds,
+            } => {
+                let mut response = (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    Json(ErrorBody {
+                        error: "rate limit exceeded".to_owned(),
+                    }),
+                )
+                    .into_response();
+                let retry_after = HeaderValue::from_str(&retry_after_seconds.to_string())
+                    .unwrap_or_else(|_| HeaderValue::from_static("1"));
+                response
+                    .headers_mut()
+                    .insert(header::RETRY_AFTER, retry_after);
+                return response;
+            }
             Self::Database(error) => {
                 tracing::error!(error = %error, "database error");
                 (

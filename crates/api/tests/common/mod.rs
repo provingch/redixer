@@ -7,23 +7,59 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode};
 use http_body_util::BodyExt;
-use redixer_api::build_router;
+use redixer_api::{build_router, connect_redis};
 use redixer_core::Config;
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use testcontainers_modules::postgres::Postgres;
+use testcontainers_modules::redis::{REDIS_PORT, Redis};
 use testcontainers_modules::testcontainers::runners::AsyncRunner;
 use testcontainers_modules::testcontainers::{ContainerAsync, ImageExt};
 use tower::ServiceExt;
+
+#[derive(Debug, Clone, Copy)]
+pub struct TestOptions {
+    /// Starts Redis (or connects to `TEST_REDIS_URL`) and enables the cache and
+    /// rate limiter. Tests that do not need Redis skip the extra container.
+    pub redis: bool,
+    pub cache_ttl_seconds: u64,
+    pub rate_limit_capacity: u32,
+    pub rate_limit_refill_per_second: f64,
+}
+
+impl Default for TestOptions {
+    fn default() -> Self {
+        Self {
+            redis: false,
+            cache_ttl_seconds: 3600,
+            rate_limit_capacity: 30,
+            rate_limit_refill_per_second: 0.5,
+        }
+    }
+}
 
 pub struct TestApp {
     router: axum::Router,
     pub pool: PgPool,
     _postgres: Option<ContainerAsync<Postgres>>,
+    _redis: Option<ContainerAsync<Redis>>,
 }
 
 impl TestApp {
     pub async fn spawn() -> Self {
+        Self::spawn_with(TestOptions::default()).await
+    }
+
+    /// Starts Redis with the default limits. Use `spawn_with` to tune them.
+    pub async fn spawn_with_redis() -> Self {
+        Self::spawn_with(TestOptions {
+            redis: true,
+            ..TestOptions::default()
+        })
+        .await
+    }
+
+    pub async fn spawn_with(options: TestOptions) -> Self {
         // `TEST_DATABASE_URL` lets contributors run the suite against a local
         // Postgres without Docker. Every test gets its own throwaway database.
         let (database_url, postgres) = match std::env::var("TEST_DATABASE_URL") {
@@ -47,6 +83,13 @@ impl TestApp {
             }
         };
 
+        let (redis_url, redis_container) = if options.redis {
+            let (url, container) = start_redis().await;
+            (url, container)
+        } else {
+            ("redis://127.0.0.1:6379".to_owned(), None)
+        };
+
         let pool = PgPoolOptions::new()
             .max_connections(5)
             .connect(&database_url)
@@ -58,19 +101,34 @@ impl TestApp {
             .await
             .expect("failed to run migrations");
 
+        let redis = if options.redis {
+            Some(
+                connect_redis(&redis_url)
+                    .await
+                    .expect("failed to connect to test redis"),
+            )
+        } else {
+            None
+        };
+
         let config = Config {
             database_url,
+            redis_url,
             bind_addr: SocketAddr::from(([127, 0, 0, 1], 0)),
             public_base_url: "http://localhost:8080".to_owned(),
             database_max_connections: 5,
+            cache_ttl_seconds: options.cache_ttl_seconds,
+            rate_limit_capacity: options.rate_limit_capacity,
+            rate_limit_refill_per_second: options.rate_limit_refill_per_second,
         };
 
-        let router = build_router(pool.clone(), config);
+        let router = build_router(pool.clone(), config, redis);
 
         Self {
             router,
             pool,
             _postgres: postgres,
+            _redis: redis_container,
         }
     }
 
@@ -78,6 +136,19 @@ impl TestApp {
         self.request(
             Request::builder()
                 .uri(uri)
+                .body(Body::empty())
+                .expect("failed to build GET request"),
+        )
+        .await
+    }
+
+    /// Sends a GET with an extra header, used by rate-limit tests to isolate
+    /// each test behind a distinct client key.
+    pub async fn get_with_header(&self, uri: &str, name: &str, value: &str) -> TestResponse {
+        self.request(
+            Request::builder()
+                .uri(uri)
+                .header(name, value)
                 .body(Body::empty())
                 .expect("failed to build GET request"),
         )
@@ -129,6 +200,48 @@ impl TestApp {
             body: body.to_vec(),
         }
     }
+}
+
+async fn start_redis() -> (String, Option<ContainerAsync<Redis>>) {
+    if let Ok(url) = std::env::var("TEST_REDIS_URL") {
+        return (url, None);
+    }
+
+    let redis = Redis::default()
+        .with_tag("7-alpine")
+        .start()
+        .await
+        .expect("failed to start redis container");
+    let host = redis.get_host().await.expect("failed to read redis host");
+    let port = redis
+        .get_host_port_ipv4(REDIS_PORT)
+        .await
+        .expect("failed to read redis port");
+
+    (format!("redis://{host}:{port}"), Some(redis))
+}
+
+/// Generates a code that stays unique across test databases and across runs
+/// that share a local `TEST_REDIS_URL`.
+pub fn unique_code(prefix: &str) -> String {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("system clock is before the Unix epoch")
+        .as_millis();
+    let suffix = COUNTER.fetch_add(1, Ordering::Relaxed);
+
+    format!("{prefix}{millis:x}{suffix:x}")
+}
+
+/// Client keys are free-form in the limiter; a unique value keeps parallel
+/// tests from sharing a token bucket on a local Redis instance.
+pub fn unique_client_key() -> String {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    let suffix = COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("test-client-{}-{suffix}", std::process::id())
 }
 
 async fn create_test_database(base_url: &str) -> String {

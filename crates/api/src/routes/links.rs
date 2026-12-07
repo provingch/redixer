@@ -78,9 +78,21 @@ pub async fn delete_link(
     State(state): State<AppState>,
     Path(code): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    if repository::soft_delete(&state.pool, &code).await? {
-        Ok(StatusCode::NO_CONTENT)
-    } else {
-        Err(ApiError::NotFound)
+    if !repository::soft_delete(&state.pool, &code).await? {
+        return Err(ApiError::NotFound);
     }
+
+    if let Some(cache) = &state.cache
+        && let Err(error) = cache.invalidate(&code).await
+    {
+        // The database is the source of truth; a failed tombstone only means a
+        // stale redirect may survive until its TTL expires.
+        tracing::warn!(
+            error = %error,
+            code = %code,
+            "failed to invalidate redirect cache after delete"
+        );
+    }
+
+    Ok(StatusCode::NO_CONTENT)
 }
