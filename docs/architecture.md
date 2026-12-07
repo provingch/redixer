@@ -1,20 +1,20 @@
 # Architecture
 
 This document records the design decisions for redixer, including the trade-offs
-we deliberately accepted for Phases 1 and 2.
+we deliberately accepted for Phases 1 through 3.
 
 ## System overview
 
 redixer is a Cargo workspace:
 
-- `redixer-core`: domain models, configuration, validation, errors, and short
-  code generation. No HTTP or database dependencies.
+- `redixer-core`: domain models, click events, configuration, validation, errors,
+  and short code generation. No HTTP or database dependencies.
 - `redixer-api`: axum HTTP server. Owns PostgreSQL access, the Redis redirect
-  cache, the rate limiter, and the redirect path.
-- `redixer-worker` (Phase 3): consumes click events from a Redis Stream and
+  cache, the rate limiter, the click stream writer, and the redirect path.
+- `redixer-worker`: consumes click events from a Redis Stream consumer group and
   writes aggregates to PostgreSQL.
 
-Request flow after Phase 2:
+Request flow after Phase 3:
 
 ```text
 POST /api/links
@@ -25,24 +25,23 @@ POST /api/links
                  -> 201 Created
 
 GET /:code
-  client -> api -> Redis GET (hit) ---------------------> 302
+  client -> api -> Redis GET (hit) ---------------------> XADD click -> 302
                  -> miss -> PostgreSQL
                     -> 404 if absent
                     -> 410 if expired
                     -> Redis SET NX with TTL
-                 -> 302 Found + Location + Cache-Control: no-store
+                 -> XADD click event -> 302 Found + Location
+                                       + Cache-Control: no-store
+
+worker
+  XREADGROUP -> parse events -> aggregate in one transaction
+             -> XACK after commit
 ```
 
-Phase 3 adds click events and asynchronous aggregation:
+The click write is a single Redis `XADD`; the redirect never waits for a
+PostgreSQL analytics write.
 
-```text
-GET /:code
-  client -> api -> cache/redirect as above
-                 -> XADD click event (no await on DB writes)
-                 -> 302
-```
-
-## Data model (Phase 1)
+## Data model
 
 `links`:
 
@@ -54,6 +53,18 @@ GET /:code
 | `created_at` | `TIMESTAMPTZ` | Defaults to `now()`. |
 | `expires_at` | `TIMESTAMPTZ` | Optional. Expired links return `410 Gone`. |
 | `deleted_at` | `TIMESTAMPTZ` | Soft-delete marker; `NULL` means active. |
+
+Analytics tables (Phase 3):
+
+| Table | Key | Notes |
+| --- | --- | --- |
+| `click_events` | `event_id` | Redis Stream ID; raw events are the idempotency log. |
+| `link_stats` | `code` | All-time `total_clicks` and `last_clicked_at`. |
+| `link_daily_stats` | `(code, day)` | UTC daily counters. |
+
+The analytics tables intentionally have no foreign key to `links`. Codes are
+never reused, and keeping stats independent means a future physical cleanup of
+old links cannot delete analytics history.
 
 The `code` check constraint allows letters, digits, `-`, and `_`, with a maximum
 of 32 characters. Generated codes are shorter than custom aliases at the start.
@@ -144,7 +155,8 @@ already absorbs the load.
 
 Redis is treated as a best-effort dependency:
 
-- no Redis at startup: the API runs with the cache and limiter disabled;
+- no Redis at startup: the API runs with the cache, limiter, and click
+  publisher disabled;
 - cache read/write error: fall back to PostgreSQL;
 - limiter error: allow the request and log a warning;
 - `/health` reports `redis` as `up`, `down`, `timeout`, or `disabled` but only
@@ -152,6 +164,96 @@ Redis is treated as a best-effort dependency:
 
 This favors availability and keeps redirects working during a Redis outage. The
 cost is that rate limiting is temporarily suspended in that failure mode.
+
+## Phase 3: click events and asynchronous aggregation
+
+### Writing events
+
+Every successful redirect appends one JSON event to the `redixer:clicks` stream:
+
+```json
+{ "code": "abc123", "clicked_at": "2026-12-06T20:30:00Z" }
+```
+
+`XADD` uses `MAXLEN ~ REDIXER_CLICK_STREAM_MAX_LEN`, so Redis trims in whole
+macro-nodes and memory stays bounded. The approximate trim is a deliberate
+trade-off: under an extreme backlog the oldest unread events may be dropped.
+The redirect is still returned if `XADD` fails; a warning is logged and only the
+analytics event is lost.
+
+The write adds one Redis roundtrip to the redirect path, but no PostgreSQL work.
+That keeps the database out of the hot path while preserving at-least-once
+delivery through the stream.
+
+### Consumer group and retries
+
+The worker creates `redixer:clicks` and the `redixer-workers` group with
+`MKSTREAM` on startup. Group creation is idempotent: `BUSYGROUP` is treated as
+success.
+
+Each iteration tries, in order:
+
+1. `XAUTOCLAIM` messages abandoned by consumers idle for longer than
+   `REDIXER_WORKER_CLAIM_IDLE_MS`.
+2. `XREADGROUP ... 0` to retry this consumer's own pending messages from a
+   previous crash.
+3. `XREADGROUP ... >` with `BLOCK` to wait for new events.
+
+After the aggregation transaction commits, the worker sends `XACK` for every
+delivered event. If the process dies between commit and `XACK`, Redis redelivers
+the batch; the raw `click_events` primary key absorbs the duplicates. Malformed
+events are acknowledged immediately so a poison message cannot block the group
+forever.
+
+### Aggregation
+
+A batch is inserted and aggregated in one SQL statement using data-modifying
+CTEs and `unnest` arrays:
+
+- insert raw events with `ON CONFLICT (event_id) DO NOTHING`;
+- add only newly inserted events to `link_stats`;
+- add only newly inserted events to `link_daily_stats`, grouped by UTC day.
+
+One transaction means the raw log and both aggregates stay consistent. The
+worker uses a bounded batch (`REDIXER_WORKER_BATCH_SIZE`) and processes batches
+sequentially; scaling out means giving each instance a distinct consumer name and
+keeping `REDIXER_WORKER_CLAIM_IDLE_MS` comfortably above normal processing time.
+
+### Stats API
+
+`GET /api/links/{code}/stats?days=7` returns all-time totals plus a fixed-length
+daily series:
+
+```json
+{
+  "code": "abc123",
+  "total_clicks": 42,
+  "last_clicked_at": "2026-12-06T20:30:00Z",
+  "days": 7,
+  "window_clicks": 12,
+  "daily": [{ "date": "2026-12-06", "clicks": 3 }]
+}
+```
+
+`days` is bounded to `1..=90`; days without clicks are filled with zero. The
+response is eventually consistent: it only includes events the worker has
+already committed, so a click may take up to one batch/block interval to appear.
+Deleted and unknown links both return `404`, matching the rest of the management
+API. Daily buckets use UTC so the boundary does not depend on the server's local
+timezone.
+
+### Failure policy for analytics
+
+- Redis unavailable on the redirect path: the redirect still succeeds.
+- Worker cannot reach Redis: it logs and retries with a one-second backoff; the
+  Compose restart policy covers startup failures.
+- Worker cannot reach PostgreSQL: the batch stays pending and is retried instead
+  of being acknowledged.
+- Stream overflow: approximate `MAXLEN` may drop the oldest unread events.
+
+Analytics is therefore best-effort and at-least-once, while the redirect path is
+kept available. Raw events are retained indefinitely today; a retention job can
+delete rows older than the reporting window using the `clicked_at` index.
 
 ## URL validation and SSRF hardening
 
@@ -187,12 +289,15 @@ the API contract.
 ## Configuration
 
 `figment` reads `REDIXER_*` environment variables. Defaults exist for the Redis
-URL, bind address, public base URL, pool size, cache TTL, and rate limits; the
-database URL is required. The custom `Debug` implementation redacts both the
-database and Redis URLs because they can contain credentials.
+URL, bind address, public base URL, pool size, cache TTL, rate limits, click
+stream, and worker batch/retry settings; the database URL is required. The custom
+`Debug` implementation redacts both the database and Redis URLs because they can
+contain credentials.
 
-Migrations are embedded with `sqlx::migrate!` and run at API startup. That keeps
-the MVP easy to run and makes test setup deterministic.
+Migrations are embedded with `sqlx::migrate!` and run at API and worker startup.
+Both processes use the same embedded set, and sqlx's migration lock makes a
+concurrent first start safe. That keeps the MVP easy to run and makes test setup
+deterministic.
 
 ## Compile-time SQL
 
@@ -211,8 +316,9 @@ schema/query drift is caught by `cargo test`.
 
 - **Phase 2 (done):** cache-aside in Redis with TTL, tombstone invalidation on
   delete, atomic Lua token-bucket rate limiting by client IP.
-- **Phase 3:** click events in Redis Streams, consumer group, retries, `ack`,
-  graceful shutdown, aggregation tables, stats endpoint.
+- **Phase 3 (done):** click events in Redis Streams, consumer group, pending
+  reclaim, `XACK` after commit, graceful shutdown, aggregation tables, stats
+  endpoint.
 - **Phase 4:** structured tracing, Prometheus histograms/counters, queue lag,
   Grafana dashboard.
 - **Phase 5:** k6 benchmarks for hot cache, cold cache, and link creation;

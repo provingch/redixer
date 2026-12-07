@@ -118,3 +118,68 @@ truth, and protect the management API with an atomic rate limiter.
 - Consider a single Lua script for the cache fill if invalidation races become
   more complex than `SET NX` can handle.
 - Measure the fail-open path and the cache hit ratio under k6 in Phase 5.
+
+## Phase 3 — click events and aggregation (2026-12-06)
+
+### Goal
+
+Record every successful redirect without putting PostgreSQL on the hot path, and
+turn the recorded events into queryable click statistics.
+
+### Rust concepts used
+
+- **Redis Streams and consumer groups:** `XADD` publishes, `XREADGROUP` with `>`
+  waits for new events, and `XREADGROUP` with `0` replays this consumer's pending
+  list. `XAUTOCLAIM` recovers messages from consumers that died or were renamed.
+  `XACK` happens only after the database transaction commits.
+- **At-least-once plus idempotency:** the worker can see the same event twice.
+  The raw `click_events` table uses the stream ID as its primary key, so a replay
+  is ignored by `ON CONFLICT DO NOTHING`.
+- **Data-modifying CTEs:** one SQL statement inserts the raw batch, updates
+  `link_stats`, and updates `link_daily_stats`. Only the rows returned by the
+  insert feed the aggregates, so redelivered events cannot double count.
+- **Array parameters with `unnest`:** the worker passes `&[String]` and
+  `&[DateTime<Utc>]` slices to PostgreSQL instead of issuing one insert per
+  event, keeping a batch to a single roundtrip.
+- **Optional state again:** `AppState.clicks` is `Option<ClickPublisher>`. When
+  Redis is down the redirect path simply skips publishing.
+- **Bounded batches and backoff:** the worker processes at most
+  `REDIXER_WORKER_BATCH_SIZE` events at a time and sleeps briefly after a failed
+  batch instead of hot-looping.
+- **Graceful shutdown with `tokio::select!`:** the blocking `XREADGROUP` and the
+  shutdown future race in the same loop. The worker finishes the batch it
+  already read; anything read but not committed stays pending for the next run.
+- **Testcontainers for both services:** API tests check that a redirect writes a
+  stream event, while worker tests replay a batch to prove idempotency and run a
+  real consumer group to verify `XACK`.
+
+### Trade-offs
+
+- **Eventual consistency:** stats lag behind redirects by up to one worker batch
+  and block interval. This is acceptable for analytics and keeps the redirect
+  fast.
+- **Approximate stream trimming:** `MAXLEN ~` bounds memory cheaply but can drop
+  the oldest unread events under an extreme backlog. A longer stream or a
+  separate archival sink would trade memory for completeness.
+- **One extra Redis roundtrip:** the redirect already reads Redis on a cache hit,
+  and now also publishes. Keeping the event in Redis is still much cheaper than a
+  synchronous PostgreSQL insert.
+- **No foreign key from analytics to links:** codes are never reused, and stats
+  stay valid if old links are cleaned up, but the database cannot enforce that a
+  stats row refers to a real link.
+- **UTC daily buckets:** one stable boundary independent of server timezone,
+  but it may not match a user's local day.
+- **Sequential worker batches:** simple and predictable, but a single worker is
+  the throughput limit. Scaling out requires distinct consumer names and a
+  sensible claim idle time.
+
+### What I would revisit
+
+- Add a retention job for `click_events` and an aggregate table for periods
+  longer than a day.
+- Expose stream length, pending count, and oldest pending age as metrics in
+  Phase 4; those are the signals that show the worker falling behind.
+- Consider publishing from a small in-process buffer if the extra Redis roundtrip
+  shows up in the Phase 5 benchmarks.
+- Add a unique consumer suffix when running more than one worker replica, and
+  test `XAUTOCLAIM` explicitly against a killed consumer.
