@@ -7,10 +7,10 @@
 
 A high-performance URL shortener with asynchronous click analytics, written in Rust.
 
-> **Status: Phase 4 — observability.** Create links, redirect through a Redis
+> **Status: Phase 3 — click analytics.** Create links, redirect through a Redis
 > cache-aside layer, rate-limit the management API, publish click events to Redis
-> Streams, aggregate them asynchronously, query per-link stats, and scrape
-> Prometheus metrics with a ready-to-import Grafana dashboard.
+> Streams, aggregate them asynchronously, and query per-link stats. Observability
+> and benchmarks are planned in later phases.
 
 ## Why another URL shortener?
 
@@ -39,10 +39,6 @@ clarity and small, explainable trade-offs over cleverness.
 - Background worker with a consumer group, pending-event reclaim, retries, and
   `XACK` after commit.
 - `GET /api/links/:code/stats` with all-time totals and a UTC daily series.
-- Prometheus metrics for HTTP traffic, cache outcomes, rate limiting, link
-  lifecycle, click publishing, and click-stream backlog.
-- Structured tracing with per-request spans and warnings for slow requests.
-- A versioned Grafana dashboard in `docs/grafana-dashboard.json`.
 - Base62 short codes derived from a PostgreSQL sequence.
 - URL validation: `http`/`https` only, length limit, blocked local/private hosts.
 - Redis failures fail open: redirects fall back to PostgreSQL and the API keeps
@@ -81,7 +77,6 @@ and URL validation.
 | `GET` | `/:code` | Redirect to the target URL. |
 | `GET` | `/api/links/:code` | Link details. |
 | `GET` | `/api/links/:code/stats` | All-time and daily click stats. |
-| `GET` | `/metrics` | Prometheus text exposition. |
 | `DELETE` | `/api/links/:code` | Soft-delete a link. |
 
 `/api/*` is rate limited per client IP. Redirects are not, because they are the
@@ -130,57 +125,6 @@ curl 'http://localhost:8080/api/links/example/stats?days=3'
 `days` defaults to `7` and must be between `1` and `90`. The series always has
 exactly `days` entries, with zeroes for days without clicks. Stats are
 eventually consistent: the worker aggregates events asynchronously.
-
-## Observability
-
-The API exposes Prometheus text metrics at `GET /metrics` on the same port as
-the HTTP server. The exporter is in-process, so there is no separate sidecar.
-
-| Metric | Type | Description |
-| --- | --- | --- |
-| `redixer_http_requests_total` | counter | Requests by `method`, matched `route`, and `status`. |
-| `redixer_http_request_duration_seconds` | histogram | Request latency by `method` and `route`. |
-| `redixer_links_created_total` | counter | Links created through the management API. |
-| `redixer_links_deleted_total` | counter | Links soft-deleted through the management API. |
-| `redixer_redirect_cache_hits_total` | counter | Redirects served from Redis. |
-| `redixer_redirect_cache_misses_total` | counter | Redirects that fell back to PostgreSQL. |
-| `redixer_redirect_cache_errors_total` | counter | Cache read failures that fell back to PostgreSQL. |
-| `redixer_redirect_not_found_total` | counter | Unknown or deleted codes. |
-| `redixer_redirect_expired_total` | counter | Expired links (`410 Gone`). |
-| `redixer_click_events_published_total` | counter | Click events appended to the stream. |
-| `redixer_click_publish_errors_total` | counter | Failed click event publishes. |
-| `redixer_rate_limit_rejections_total` | counter | Management requests rejected with `429`. |
-| `redixer_rate_limit_errors_total` | counter | Limiter failures that failed open. |
-| `redixer_click_stream_length` | gauge | Approximate number of events in the stream. |
-| `redixer_click_stream_pending` | gauge | Events delivered but not yet acknowledged. |
-| `redixer_click_stream_lag` | gauge | Events never delivered to the consumer group. |
-| `redixer_click_stream_oldest_pending_age_seconds` | gauge | Age of the oldest pending event. |
-
-The `route` label is the matched template (for example `/api/links/{code}`),
-not the concrete URL, so cardinality stays bounded. Queue gauges are queried
-from Redis when `/metrics` is scraped, not on the redirect path; if Redis is
-unavailable the queue gauges are skipped and the rest of the exposition still
-renders.
-
-A minimal Prometheus scrape configuration:
-
-```yaml
-scrape_configs:
-  - job_name: redixer
-    metrics_path: /metrics
-    static_configs:
-      - targets: ["127.0.0.1:8080"]
-```
-
-Import `docs/grafana-dashboard.json` into Grafana and select your Prometheus
-data source. The dashboard covers redirect throughput, cache hit ratio, HTTP
-latency percentiles, link lifecycle, click publishing, rate limiting, and
-click-stream backlog.
-
-Logs use `tracing` with key/value fields. At `RUST_LOG=info,redixer_api=debug`
-each request emits a span and a completion event with `status` and `latency_ms`;
-requests slower than 500 ms are logged at `WARN`. The worker logs aggregated
-batch sizes, malformed events, and aggregation failures with the same fields.
 
 ## Quick start
 
@@ -306,7 +250,7 @@ The API and worker share `redixer-core` for configuration and event types.
 - [x] Phase 1 — MVP: workspace, PostgreSQL, create/redirect, tests, CI.
 - [x] Phase 2 — Redis cache-aside, Lua rate limiting, cache invalidation.
 - [x] Phase 3 — Click events in Redis Streams, worker, aggregation, stats API.
-- [x] Phase 4 — Structured tracing, Prometheus metrics, Grafana dashboard.
+- [ ] Phase 4 — Structured tracing, Prometheus metrics, Grafana dashboard.
 - [ ] Phase 5 — k6 benchmarks with and without cache/queue.
 - [ ] Phase 6 — Frontend, QR codes, API keys, final docs and demo.
 
@@ -328,10 +272,7 @@ The API and worker share `redixer-core` for configuration and event types.
   oldest unread events. Raw `click_events` rows are not pruned yet.
 - A single worker processes batches sequentially; running replicas requires
   distinct consumer names and a suitable claim idle time.
-- Metrics are exposed by the API only. Worker throughput is inferred from the
-  click-stream gauges and the `aggregated click events` logs.
-- `/metrics` is served on the same port as the public API. Restrict it at the
-  reverse proxy if the deployment should not expose operational data.
+- Metrics and structured tracing are not implemented; those are Phase 4.
 
 ## License
 

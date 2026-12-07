@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>redixer - Acortador de URLs</title>
+  <style>
+    :root { color-scheme: light dark; --accent: #ff5a3c; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; font: 16px/1.5 system-ui, sans-serif; background: #f8f9fa; color: #343a40; }
+    • { margin-top: 2rem; }
+    .container { max-width: 640px; margin: 0 auto; padding: 2rem; }
+    .card { background: white; border-radius: 8px; padding: 1.5rem; margin-bottom: 1rem; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+    h1 { margin: 0; font-size: 1.75rem; color: #1a1a1a; }
+    .accent { color: var(--accent); }
+    .form-group { margin-bottom: 1rem; }
+    .form-group label { display: block; margin-bottom: .4rem; font-weight: 500; }
+    .form-group input, .form-group select { width: 100%; padding: .6rem .8rem; border: 1px solid #d1d5db; border-radius: 6px; font: inherit; }
+    .form-group input:focus, .form-group select:focus { outline: none; border-color: #9ca3af; }
+    .btn { display: inline-block; padding: .6rem 1rem; font: inherit; font-weight: 500; color: white; background: var(--accent); border: none; border-radius: 6px; cursor: pointer; width: 100%; }
+    .btn-secondary { background: #6b7280; width: auto; }
+    .btn:hover { filter: brightness(1.1); }
+    .link-card { padding: 1rem; border: 1px solid #e5e7eb; border-radius: 6px; margin-bottom: .5rem; }
+    .link-code { font-family: monospace; background: #f3f4f6; padding: .2rem .4rem; border-radius: 4px; word-break: break-all; }
+    .status-badge { padding: .2rem .4rem; border-radius: 4px; font-size: .75rem; font-weight: 500; }
+    .status-active { background: #d1e7e2; color: #05668c; }
+    .status-expired { background: #fecaca; color: #991b1b; }
+    .no-links { text-align: center; color: #6b7280; padding: 2rem; }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    @media (prefers-color-scheme: dark) {
+      body { background: #111827; color: #f3f4f6; }
+      .card { background: #1f2937; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>redixer</h1>
+    
+    <div id="app">
+      <!-- Auth Section -->
+      <div id="auth-section" class="card" style="margin-bottom: 1rem; display: block;">
+        <h3>Autenticación</h3>
+        <p>Usa tu API key para acceder a tus enlaces</p>
+        <div class="form-group"><input type="text" id="api-key" placeholder="redixer-XXXXXXXXXXXXXXXX" required></div>
+        <button class="btn" onclick="setAuthKey()">Conectar</button>
+      </div>
+
+      <!-- Dashboard Section -->
+      <div id="dashboard-section" class="card" style="display: none;">
+        <div class="form-group" style="margin-bottom: .5rem;">
+          <span>API Key: <span id="display-key">—</span></span>
+          <button class="btn btn-secondary" onclick="clearAuth()">Limpiar</button>
+        </div>
+
+        <!-- Create Link Form -->
+        <div class="form-group"><input type="url" id="new-url" placeholder="https://ejemplo.com" required></div>
+        <div class="form-group"><input type="text" id="new-alias" placeholder="Alias opcional (ej: mi-link)"></div>
+        <button class="btn" onclick="createLink()">Crear enlace</button>
+        <div id="create-status" style="margin-top: .5rem; font-size: .8rem;"></div>
+
+        <!-- Links List -->
+        <h3>Mis enlaces <span id="links-count">0</span></h3>
+        <div id="links-list">
+          <p class="no-links">Crea tu primer enlace arriba</p>
+        </div>
+
+        <!-- Stats Section -->
+        <div id="stats-section" class="card" style="display: none; margin-top: 1rem;">
+          <h3>Estadísticas</h3>
+          <p>Clicks: <span id="stats-clicks">0</span></p>
+          <p>Último click: <span id="stats-last">Nunca</span></p>
+          <button class="btn btn-secondary" onclick="hideStats()">Cerrar</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let currentKey = null;
+    let baseUrl = location.origin + (location.port === '8080' ? '' : ':' + location.port);
+    
+    async function setAuthKey() {
+      const key = document.getElementById('api-key').value.trim();
+      if (!key) { alert('Ingresa tu API key'); return; }
+      if (!key.startsWith('redixer-')) { alert('La API key debe empezar por "redixer-"'); return; }
+      currentKey = key;
+      localStorage.setItem('redixer_api_key', key);
+      document.getElementById('display-key').textContent = key;
+      document.getElementById('auth-section').style.display = 'none';
+      document.getElementById('dashboard-section').style.display = 'block';
+      await fetchLinks();
+    }
+    
+    function clearAuth() {
+      currentKey = null;
+      localStorage.removeItem('redixer_api_key');
+      document.getElementById('display-key').textContent = '—';
+      document.getElementById('auth-section').style.display = 'block';
+      document.getElementById('dashboard-section').style.display = 'none';
+    }
+    
+    async function createLink() {
+      const url = document.getElementById('new-url').value;
+      const alias = document.getElementById('new-alias').value.trim();
+      if (!currentKey) { alert('Primero setea tu API Key'); return; }
+      const res = await fetch(`${baseUrl}/api/links`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Api-Key': currentKey
+        },
+        body: JSON.stringify({ url, alias })
+      });
+      const data = await res.json();
+      document.getElementById('create-status').textContent = data.message || `${res.status}`;
+      if (res.ok) {
+        document.getElementById('new-url').value = '';
+        document.getElementById('new-alias').value = '';
+        await fetchLinks();
+      }
+    }
+    
+    async function fetchLinks() {
+      if (!currentKey) return;
+      const res = await fetch(`${baseUrl}/api/links`, {
+        headers: { 'X-Api-Key': currentKey }
+      });
+      const links = await res.json();
+      renderLinks(links);
+    }
+    
+    function renderLinks(links) {
+      const container = document.getElementById('links-list');
+      const countEl = document.getElementById('links-count');
+      if (links.length === 0) {
+        container.innerHTML = '<p class="no-links">Crea tu primer enlace arriba</p>';
+        countEl.textContent = '0';
+        return;
+      }
+      countEl.textContent = links.length;
+      container.innerHTML = links.map(link => `
+        <div class="link-card">
+          <div style="display: flex; justify-content: space-between; align-items: center;">
+            <strong>Código:</strong> <span class="link-code">${link.code}</span>
+            <span class="status-badge status-${link.is_expired ? 'expired' : 'active'}">
+              ${link.is_expired ? 'Expirado' : 'Activo'}
+            </span>
+          </div>
+          <div style="margin-top: .5rem; font-size: .75rem; color: #6b7280;">
+            <a href="/${link.code}" target="_blank" rel="noopener">Ir al enlace</a>
+          </div>
+          <div style="margin-top: .5rem;">
+            <button onclick="showStats('${link.code}')" style="background: transparent; border: none; color: var(--accent); cursor: pointer; padding: 0; font-size: .8rem;">Ver stats</button>
+          </div>
+        </div>
+      `).join('');
+    }
+    
+    function showStats(code) {
+      document.getElementById('stats-section').style.display = 'block';
+      fetch(`${baseUrl}/api/links/${code}/stats`, {
+        headers: { 'X-Api-Key': currentKey }
+      })
+      .then(r => r.json())
+      .then(d => {
+        document.getElementById('stats-clicks').textContent = d.total_clicks || 0;
+        document.getElementById('stats-last').textContent = d.last_clicked_at ? new Date(d.last_clicked_at).toLocaleString() : 'Nunca';
+      });
+    }
+    
+    function hideStats() {
+      document.getElementById('stats-section').style.display = 'none';
+    }
+    
+    // Init: check for saved key
+    const savedKey = localStorage.getItem('redixer_api_key');
+    if (savedKey) {
+      currentKey = savedKey;
+      document.getElementById('display-key').textContent = savedKey;
+      document.getElementById('auth-section').style.display = 'none';
+      document.getElementById('dashboard-section').style.display = 'block';
+      fetchLinks();
+    }
+  </script>
+</body>
+</html>

@@ -93,17 +93,13 @@ pub async fn enforce(State(state): State<AppState>, request: Request, next: Next
 
     match rate_limiter.check(&client).await {
         Ok(decision) if decision.allowed => next.run(request).await,
-        Ok(decision) => {
-            metrics::counter!("redixer_rate_limit_rejections_total").increment(1);
-            ApiError::RateLimited {
-                retry_after_seconds: decision.retry_after_seconds,
-            }
-            .into_response()
+        Ok(decision) => ApiError::RateLimited {
+            retry_after_seconds: decision.retry_after_seconds,
         }
+        .into_response(),
         Err(error) => {
             // Availability over strictness: a Redis outage should not take down
             // link management. The redirect path degrades to PostgreSQL too.
-            metrics::counter!("redixer_rate_limit_errors_total").increment(1);
             tracing::warn!(error = %error, "rate limiter unavailable; allowing request");
             next.run(request).await
         }

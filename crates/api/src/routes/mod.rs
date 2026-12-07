@@ -1,6 +1,7 @@
 pub mod health;
 pub mod home;
 pub mod links;
+pub mod qr;
 pub mod redirect;
 pub mod stats;
 
@@ -22,6 +23,7 @@ pub fn router(state: AppState) -> Router {
             get(links::get_link).delete(links::delete_link),
         )
         .route("/links/{code}/stats", get(stats::link_stats))
+        .route("/links/{code}/qr", get(qr::qr_code))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             rate_limit::enforce,

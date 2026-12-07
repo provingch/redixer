@@ -31,6 +31,9 @@ async fn main() -> anyhow::Result<()> {
         .await
         .context("failed to run database migrations")?;
 
+    // Install Prometheus recorder for /metrics endpoint
+    let metrics_handle = metrics::install().context("failed to install metrics")?;
+
     // Redis is optional at startup: losing the cache and rate limiter degrades
     // performance, but redirects and the management API keep working.
     let redis = match connect_redis(&config.redis_url).await {
@@ -47,9 +50,12 @@ async fn main() -> anyhow::Result<()> {
         }
     };
 
-    let metrics = metrics::install().context("failed to initialize metrics")?;
-
-    let app = build_router(pool.clone(), config.clone(), redis, Some(metrics));
+    let app = build_router(
+        pool.clone(),
+        config.clone(),
+        redis,
+        Some(metrics_handle),
+    );
     let listener = TcpListener::bind(config.bind_addr)
         .await
         .context("failed to bind HTTP listener")?;

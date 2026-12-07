@@ -15,24 +15,19 @@ pub async fn redirect(
     let target = resolve_target(&state, &code).await?;
 
     if is_expired(target.expires_at) {
-        metrics::counter!("redixer_redirect_expired_total").increment(1);
         return Err(ApiError::Gone);
     }
 
     // Analytic writes stay off the redirect's critical path: a Redis failure
     // here only loses a click event, never the redirect.
-    if let Some(clicks) = &state.clicks {
-        match clicks.publish(&code).await {
-            Ok(()) => metrics::counter!("redixer_click_events_published_total").increment(1),
-            Err(error) => {
-                metrics::counter!("redixer_click_publish_errors_total").increment(1);
-                tracing::warn!(
-                    error = %error,
-                    code = %code,
-                    "failed to publish click event"
-                );
-            }
-        }
+    if let Some(clicks) = &state.clicks
+        && let Err(error) = clicks.publish(&code).await
+    {
+        tracing::warn!(
+            error = %error,
+            code = %code,
+            "failed to publish click event"
+        );
     }
 
     redirect_response(&target.target_url, &code)
@@ -47,21 +42,14 @@ async fn resolve_target(state: &AppState, code: &str) -> Result<RedirectTarget, 
                 target_url,
                 expires_at,
             })) => {
-                metrics::counter!("redixer_redirect_cache_hits_total").increment(1);
                 return Ok(RedirectTarget {
                     target_url,
                     expires_at,
                 });
             }
-            Ok(Some(CachedEntry::Deleted)) => {
-                metrics::counter!("redixer_redirect_not_found_total").increment(1);
-                return Err(ApiError::NotFound);
-            }
-            Ok(None) => {
-                metrics::counter!("redixer_redirect_cache_misses_total").increment(1);
-            }
+            Ok(Some(CachedEntry::Deleted)) => return Err(ApiError::NotFound),
+            Ok(None) => {}
             Err(error) => {
-                metrics::counter!("redixer_redirect_cache_errors_total").increment(1);
                 tracing::warn!(
                     error = %error,
                     code = %code,
@@ -71,13 +59,9 @@ async fn resolve_target(state: &AppState, code: &str) -> Result<RedirectTarget, 
         }
     }
 
-    let target = match repository::find_redirect(&state.pool, code).await? {
-        Some(target) => target,
-        None => {
-            metrics::counter!("redixer_redirect_not_found_total").increment(1);
-            return Err(ApiError::NotFound);
-        }
-    };
+    let target = repository::find_redirect(&state.pool, code)
+        .await?
+        .ok_or(ApiError::NotFound)?;
 
     if let Some(cache) = &state.cache
         && let Err(error) = cache.set(code, &target.target_url, target.expires_at).await
