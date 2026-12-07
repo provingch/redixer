@@ -27,6 +27,7 @@ clarity and small, explainable trade-offs over cleverness.
 
 ## Features (current)
 
+- `GET /` with a minimal landing page and a create-link form.
 - `GET /health` with a real PostgreSQL check.
 - `POST /api/links` with optional custom alias and expiration.
 - `GET /:code` with `302 Found` redirects.
@@ -60,6 +61,7 @@ short codes, `302` redirects, soft deletes, and URL validation.
 
 | Method | Path | Description |
 | --- | --- | --- |
+| `GET` | `/` | Minimal landing page and create-link form. |
 | `GET` | `/health` | Liveness/readiness check (queries PostgreSQL). |
 | `POST` | `/api/links` | Create a short link. |
 | `GET` | `/:code` | Redirect to the target URL. |

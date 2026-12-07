@@ -1,4 +1,5 @@
 pub mod health;
+pub mod home;
 pub mod links;
 pub mod redirect;
 
@@ -9,6 +10,7 @@ use crate::state::AppState;
 
 pub fn router() -> Router<AppState> {
     Router::<AppState>::new()
+        .route("/", get(home::home))
         .route("/health", get(health::health))
         .route("/api/links", post(links::create_link))
         .route(

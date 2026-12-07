@@ -5,6 +5,23 @@ use common::TestApp;
 use serde_json::json;
 
 #[tokio::test]
+async fn serves_a_landing_page_at_the_root() {
+    let app = TestApp::spawn().await;
+
+    let response = app.get("/").await;
+
+    assert_eq!(response.status, StatusCode::OK);
+    assert_eq!(
+        response.header("content-type"),
+        Some("text/html; charset=utf-8")
+    );
+    assert!(
+        String::from_utf8_lossy(&response.body).contains("redixer"),
+        "landing page should mention redixer"
+    );
+}
+
+#[tokio::test]
 async fn creates_a_link_and_redirects_to_it() {
     let app = TestApp::spawn().await;
 
