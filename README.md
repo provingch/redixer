@@ -7,9 +7,10 @@
 
 A high-performance URL shortener with asynchronous click analytics, written in Rust.
 
-> **Status: Phase 1 — MVP.** Create links, redirect from PostgreSQL, and expose a
-> health check. Redis caching, click analytics, observability, and benchmarks are
-> planned in later phases.
+> **Status: Phase 2 — cache and rate limiting.** Create links, redirect through a
+> Redis cache-aside layer, rate-limit the management API, and expose a health
+> check. Click analytics, observability, and benchmarks are planned in later
+> phases.
 
 ## Why another URL shortener?
 
@@ -28,14 +29,18 @@ clarity and small, explainable trade-offs over cleverness.
 ## Features (current)
 
 - `GET /` with a minimal landing page and a create-link form.
-- `GET /health` with a real PostgreSQL check.
+- `GET /health` with real PostgreSQL and Redis checks.
 - `POST /api/links` with optional custom alias and expiration.
-- `GET /:code` with `302 Found` redirects.
+- `GET /:code` with `302 Found` redirects served from a Redis cache-aside layer.
+- Cache invalidation on delete with short-lived tombstones.
+- Atomic Lua token-bucket rate limiting on `/api/*`, keyed by client IP.
 - `GET /api/links/:code` and `DELETE /api/links/:code` (soft delete).
 - Base62 short codes derived from a PostgreSQL sequence.
 - URL validation: `http`/`https` only, length limit, blocked local/private hosts.
+- Redis failures fail open: redirects fall back to PostgreSQL and the API keeps
+  working without the cache or limiter.
 - Compile-time checked SQL with `sqlx`.
-- Integration tests against real PostgreSQL through `testcontainers`.
+- Integration tests against real PostgreSQL and Redis through `testcontainers`.
 
 ## Architecture
 
@@ -43,19 +48,21 @@ clarity and small, explainable trade-offs over cleverness.
 flowchart LR
     Client[Client] -->|POST /api/links| API[redixer-api]
     Client -->|GET /:code| API
+    API -->|cache-aside| Redis[(Redis)]
     API -->|read/write| PG[(PostgreSQL)]
-    API -.->|cache-aside, Phase 2| Redis[(Redis)]
+    API -->|rate limit| Redis
     API -.->|XADD click events, Phase 3| Stream[(Redis Stream)]
     Worker[redixer-worker] -.->|XREADGROUP, Phase 3| Stream
     Worker -.->|aggregate| PG
 ```
 
-Phase 1 only uses the solid path: the API talks directly to PostgreSQL. Redis is
-already part of the Compose stack so Phase 2 can start without infrastructure
-changes.
+Phase 2 puts Redis in front of the redirect read path and uses the same
+connection for atomic rate limiting. PostgreSQL remains the source of truth, so
+Redis can be unavailable without dropping traffic.
 
 See [docs/architecture.md](docs/architecture.md) for the design decisions behind
-short codes, `302` redirects, soft deletes, and URL validation.
+the cache, rate limiter, short codes, `302` redirects, soft deletes, and URL
+validation.
 
 ## Endpoints
 
@@ -67,6 +74,10 @@ short codes, `302` redirects, soft deletes, and URL validation.
 | `GET` | `/:code` | Redirect to the target URL. |
 | `GET` | `/api/links/:code` | Link details. |
 | `DELETE` | `/api/links/:code` | Soft-delete a link. |
+
+`/api/*` is rate limited per client IP. Redirects are not, because they are the
+hot read path; when the limiter is exceeded the API returns `429 Too Many
+Requests` with a `Retry-After` header.
 
 ### Create a link
 
@@ -125,9 +136,13 @@ traffic and TLS. PostgreSQL and Redis stay on the internal Compose network.
 | Variable | Default | Description |
 | --- | --- | --- |
 | `REDIXER_DATABASE_URL` | — (required) | PostgreSQL connection string. |
+| `REDIXER_REDIS_URL` | `redis://127.0.0.1:6379` | Redis connection string. |
 | `REDIXER_BIND_ADDR` | `0.0.0.0:8080` | HTTP listen address. |
 | `REDIXER_PUBLIC_BASE_URL` | `http://localhost:8080` | Base URL used to build short links. |
 | `REDIXER_DATABASE_MAX_CONNECTIONS` | `10` | PostgreSQL pool size. |
+| `REDIXER_CACHE_TTL_SECONDS` | `3600` | Upper bound for cached redirects. |
+| `REDIXER_RATE_LIMIT_CAPACITY` | `30` | Token-bucket capacity per client. |
+| `REDIXER_RATE_LIMIT_REFILL_PER_SECOND` | `0.5` | Tokens replenished per second. |
 
 `DATABASE_URL` is also expected by `sqlx-cli` for `cargo sqlx prepare` and
 `sqlx migrate`; `.env.example` sets both to the same local database.
@@ -140,14 +155,19 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --all-targets
 ```
 
-Integration tests start a real PostgreSQL container with `testcontainers`, so
-Docker must be running by default. Without Docker, point `TEST_DATABASE_URL` at a
-local PostgreSQL server; each test creates a throwaway database:
+Integration tests start real PostgreSQL and Redis containers with
+`testcontainers`, so Docker must be running by default. Without Docker, point
+`TEST_DATABASE_URL` and `TEST_REDIS_URL` at local servers; each test creates a
+throwaway database:
 
 ```bash
 TEST_DATABASE_URL=postgres://postgres@localhost:5432/postgres \
+TEST_REDIS_URL=redis://localhost:6379 \
   cargo test --workspace --all-targets
 ```
+
+Tests that do not exercise caching skip Redis entirely. Cache keys include a
+unique code per run, so a shared local Redis does not leak state between tests.
 
 Unit tests for the `core` crate never need a database:
 
@@ -183,7 +203,7 @@ assets/
 ## Roadmap
 
 - [x] Phase 1 — MVP: workspace, PostgreSQL, create/redirect, tests, CI.
-- [ ] Phase 2 — Redis cache-aside, Lua rate limiting, cache invalidation.
+- [x] Phase 2 — Redis cache-aside, Lua rate limiting, cache invalidation.
 - [ ] Phase 3 — Click events in Redis Streams, worker, aggregation, stats API.
 - [ ] Phase 4 — Structured tracing, Prometheus metrics, Grafana dashboard.
 - [ ] Phase 5 — k6 benchmarks with and without cache/queue.
@@ -197,7 +217,11 @@ assets/
 - URL validation does not resolve DNS. The server never fetches destination
   URLs, but DNS rebinding is not fully preventable at creation time.
 - Expired links are rejected on redirect but not physically deleted yet.
-- Phase 1 has no cache, rate limiting, analytics, or metrics; those are coming.
+- Deleting a link writes a 5-minute tombstone instead of deleting the cache key;
+  this closes the race with a concurrent cache fill at the cost of a small,
+  bounded number of tombstone keys.
+- Rate limiting is per API instance/Redis, not per API key yet.
+- Click analytics and metrics are not implemented; those are Phase 3 and 4.
 
 ## License
 

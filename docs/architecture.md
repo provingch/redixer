@@ -1,7 +1,7 @@
 # Architecture
 
 This document records the design decisions for redixer, including the trade-offs
-we deliberately accepted for Phase 1.
+we deliberately accepted for Phases 1 and 2.
 
 ## System overview
 
@@ -9,34 +9,35 @@ redixer is a Cargo workspace:
 
 - `redixer-core`: domain models, configuration, validation, errors, and short
   code generation. No HTTP or database dependencies.
-- `redixer-api`: axum HTTP server. Owns PostgreSQL access and the redirect path.
+- `redixer-api`: axum HTTP server. Owns PostgreSQL access, the Redis redirect
+  cache, the rate limiter, and the redirect path.
 - `redixer-worker` (Phase 3): consumes click events from a Redis Stream and
   writes aggregates to PostgreSQL.
 
-Phase 1 request flow:
+Request flow after Phase 2:
 
 ```text
 POST /api/links
-  client -> api -> validate URL/alias/expiration
+  client -> api -> rate limit (Redis Lua) -> 429 if exhausted
+                 -> validate URL/alias/expiration
                  -> nextval(links_id_seq) -> base62 code
                  -> INSERT INTO links
                  -> 201 Created
 
 GET /:code
-  client -> api -> SELECT target_url, expires_at FROM links
-                    WHERE code = $1 AND deleted_at IS NULL
-                 -> 404 if absent
-                 -> 410 if expired
+  client -> api -> Redis GET (hit) ---------------------> 302
+                 -> miss -> PostgreSQL
+                    -> 404 if absent
+                    -> 410 if expired
+                    -> Redis SET NX with TTL
                  -> 302 Found + Location + Cache-Control: no-store
 ```
 
-Later phases add Redis in front of PostgreSQL and make click recording
-asynchronous:
+Phase 3 adds click events and asynchronous aggregation:
 
 ```text
 GET /:code
-  client -> api -> Redis GET (hit) ---------------------> 302
-                 -> miss -> PostgreSQL -> Redis SET (TTL)
+  client -> api -> cache/redirect as above
                  -> XADD click event (no await on DB writes)
                  -> 302
 ```
@@ -98,6 +99,60 @@ We return `302 Found` and `Cache-Control: no-store`.
 - `307`/`308` also exist, but they preserve the request method; our redirect is
   a `GET`, and `302` is the widely understood choice for this use case.
 
+## Phase 2: cache-aside and rate limiting
+
+### Redirect cache
+
+Each code is cached under `redixer:link:{code}` as a small JSON value with two
+states:
+
+```json
+{ "state": "link", "target_url": "https://example.com", "expires_at": null }
+{ "state": "deleted" }
+```
+
+The redirect path reads Redis first. On a miss it queries PostgreSQL, then writes
+the entry with `SET ... EX <ttl> NX`. The TTL is the smaller of
+`REDIXER_CACHE_TTL_SECONDS` and the time left before the link expires, so an
+expired link never survives in the cache past its deadline. Cache errors are
+logged and the request continues against PostgreSQL.
+
+`NX` is deliberate. A delete writes a tombstone, and a delayed cache fill from an
+older database read must not overwrite it. The tombstone lasts five minutes,
+which is enough to cover the read/fill window while keeping deleted keys bounded.
+If the tombstone write itself fails, the stale redirect may survive until its
+normal TTL; the database remains correct and a warning is logged.
+
+### Rate limiting
+
+`/api/*` is protected by an atomic token bucket implemented as a Lua script. The
+script runs in Redis, so `HMGET`/`HSET` cannot race across API replicas:
+
+- capacity and refill rate come from `REDIXER_RATE_LIMIT_*`;
+- the clock is Redis `TIME`, not each API process's clock;
+- a denied request returns `429 Too Many Requests` and `Retry-After`;
+- the key is `redixer:rate:{client}` with a TTL derived from the refill rate.
+
+The client key prefers `X-Real-IP`, then the first hop in `X-Forwarded-For`, then
+`ConnectInfo<SocketAddr>` when the server is started with connect info. These
+headers are trusted because the API binds to loopback behind nginx, which
+overwrites `X-Real-IP`; exposing the API directly would let clients spoof them.
+Redirects are intentionally excluded: they are the hot read path and the cache
+already absorbs the load.
+
+### Failure policy
+
+Redis is treated as a best-effort dependency:
+
+- no Redis at startup: the API runs with the cache and limiter disabled;
+- cache read/write error: fall back to PostgreSQL;
+- limiter error: allow the request and log a warning;
+- `/health` reports `redis` as `up`, `down`, `timeout`, or `disabled` but only
+  changes the HTTP status when PostgreSQL is unhealthy.
+
+This favors availability and keeps redirects working during a Redis outage. The
+cost is that rate limiting is temporarily suspended in that failure mode.
+
 ## URL validation and SSRF hardening
 
 At creation time we validate:
@@ -131,10 +186,10 @@ the API contract.
 
 ## Configuration
 
-`figment` reads `REDIXER_*` environment variables. Defaults exist for the bind
-address, public base URL, and pool size; the database URL is required. The custom
-`Debug` implementation redacts the database URL because it can contain
-credentials.
+`figment` reads `REDIXER_*` environment variables. Defaults exist for the Redis
+URL, bind address, public base URL, pool size, cache TTL, and rate limits; the
+database URL is required. The custom `Debug` implementation redacts both the
+database and Redis URLs because they can contain credentials.
 
 Migrations are embedded with `sqlx::migrate!` and run at API startup. That keeps
 the MVP easy to run and makes test setup deterministic.
@@ -154,8 +209,8 @@ schema/query drift is caught by `cargo test`.
 
 ## Planned phases
 
-- **Phase 2:** cache-aside in Redis with TTL, invalidation on delete, atomic Lua
-  token-bucket/sliding-window rate limiting by IP and API key.
+- **Phase 2 (done):** cache-aside in Redis with TTL, tombstone invalidation on
+  delete, atomic Lua token-bucket rate limiting by client IP.
 - **Phase 3:** click events in Redis Streams, consumer group, retries, `ack`,
   graceful shutdown, aggregation tables, stats endpoint.
 - **Phase 4:** structured tracing, Prometheus histograms/counters, queue lag,

@@ -63,3 +63,58 @@ short link and redirect from PostgreSQL.
   enumerable without introducing random collisions.
 - Measure redirect latency before and after Redis in Phase 5 rather than
   assuming the cache is always a win.
+
+## Phase 2 — Redis cache and rate limiting (2026-12-06)
+
+### Goal
+
+Put Redis in front of the redirect read path without making it a new source of
+truth, and protect the management API with an atomic rate limiter.
+
+### Rust concepts used
+
+- **Optional shared state:** `AppState` holds `Option<LinkCache>` and
+  `Option<RateLimiter>`. If Redis cannot be reached at startup, the API still
+  runs; handlers use `let Some(...) else { ... }` instead of panicking.
+- **Cheap clones across async tasks:** `redis::aio::ConnectionManager` is
+  internally multiplexed and reference-counted, so cloning it per request is the
+  intended pattern and avoids a connection pool dependency.
+- **Serde tagged enums:** `CachedEntry` serializes as `{"state":"link",...}` or
+  `{"state":"deleted"}`, which makes the tombstone representation explicit and
+  keeps forward-compatible parsing simple.
+- **Error boundaries stay soft at the edge:** `CacheError` is defined locally,
+  but redirect and delete handlers log it and continue. Only PostgreSQL errors
+  reach `ApiError`/`IntoResponse`.
+- **Axum middleware with state:** `middleware::from_fn_with_state` is required
+  because `from_fn` cannot extract `State`. The middleware is attached with
+  `route_layer`, so it runs for `/api/*` routes but not for redirects or `/health`.
+- **Connect info:** `into_make_service_with_connect_info::<SocketAddr>()` makes
+  `ConnectInfo` available as a fallback when no proxy headers are present.
+- **Redis scripts:** `redis::Script` runs the token bucket as one atomic Lua
+  operation. Using Redis `TIME` inside the script avoids clock skew between API
+  replicas.
+
+### Trade-offs
+
+- **Fail open:** Redis errors allow requests through and fall back to PostgreSQL.
+  This keeps redirects and link management available during an outage, but rate
+  limiting is temporarily suspended.
+- **`SET NX` + tombstones:** closes the stale-fill race between a redirect and a
+  concurrent delete. The cost is a small tombstone key per deletion for five
+  minutes instead of a simple `DEL`.
+- **TTL capped by expiration:** cached entries never outlive the link, but each
+  fill computes the remaining lifetime. Very short-lived links may skip caching.
+- **API-only limiting:** redirects are the hot path and are not rate limited;
+  abuse protection there remains a reverse-proxy concern for now.
+- **Per-client, not per-key:** the limiter keys on the forwarded client IP. API
+  keys do not exist yet, so authenticated quotas are future work.
+- **Shared test Redis:** cache tests use unique codes and rate-limit tests use
+  unique client keys, so a local `TEST_REDIS_URL` can be reused without flushing
+  a developer's Redis.
+
+### What I would revisit
+
+- Add a metrics counter for cache hit/miss and limiter rejections in Phase 4.
+- Consider a single Lua script for the cache fill if invalidation races become
+  more complex than `SET NX` can handle.
+- Measure the fail-open path and the cache hit ratio under k6 in Phase 5.
