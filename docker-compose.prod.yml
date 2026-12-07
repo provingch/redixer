@@ -9,15 +9,21 @@ services:
     restart: unless-stopped
     environment:
       REDIXER_DATABASE_URL: postgres://redixer:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/redixer
+      REDIXER_REDIS_URL: redis://redis:6379
       REDIXER_BIND_ADDR: 0.0.0.0:8080
       REDIXER_PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:?set PUBLIC_BASE_URL}
       REDIXER_DATABASE_MAX_CONNECTIONS: "10"
+      REDIXER_CACHE_TTL_SECONDS: "3600"
+      REDIXER_RATE_LIMIT_CAPACITY: "30"
+      REDIXER_RATE_LIMIT_REFILL_PER_SECOND: "0.5"
       RUST_LOG: info,redixer_api=debug
     ports:
       # Bind to loopback and let a reverse proxy (nginx/Caddy) terminate TLS.
       - "127.0.0.1:8080:8080"
     depends_on:
       postgres:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health"]
@@ -40,13 +46,18 @@ services:
       timeout: 3s
       retries: 10
 
-  # Reserved for Phase 2; not published outside the Compose network.
+  # Cache and rate-limit store; not published outside the Compose network.
   redis:
     image: redis:7-alpine
     restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
       - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
 volumes:
   postgres-data:
