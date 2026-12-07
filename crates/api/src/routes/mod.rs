@@ -2,6 +2,7 @@ pub mod health;
 pub mod home;
 pub mod links;
 pub mod redirect;
+pub mod stats;
 
 use axum::Router;
 use axum::middleware;
@@ -19,6 +20,7 @@ pub fn router(state: AppState) -> Router {
             "/links/{code}",
             get(links::get_link).delete(links::delete_link),
         )
+        .route("/links/{code}/stats", get(stats::link_stats))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             rate_limit::enforce,

@@ -5,23 +5,47 @@ use chrono::Utc;
 
 use crate::cache::CachedEntry;
 use crate::error::ApiError;
-use crate::repository;
+use crate::repository::{self, RedirectTarget};
 use crate::state::AppState;
 
 pub async fn redirect(
     State(state): State<AppState>,
     Path(code): Path<String>,
 ) -> Result<Response, ApiError> {
+    let target = resolve_target(&state, &code).await?;
+
+    if is_expired(target.expires_at) {
+        return Err(ApiError::Gone);
+    }
+
+    // Analytic writes stay off the redirect's critical path: a Redis failure
+    // here only loses a click event, never the redirect.
+    if let Some(clicks) = &state.clicks
+        && let Err(error) = clicks.publish(&code).await
+    {
+        tracing::warn!(
+            error = %error,
+            code = %code,
+            "failed to publish click event"
+        );
+    }
+
+    redirect_response(&target.target_url, &code)
+}
+
+/// Reads the redirect from the cache or PostgreSQL, populating the cache on a
+/// miss. Expiration is checked by the caller so both paths behave the same.
+async fn resolve_target(state: &AppState, code: &str) -> Result<RedirectTarget, ApiError> {
     if let Some(cache) = &state.cache {
-        match cache.get(&code).await {
+        match cache.get(code).await {
             Ok(Some(CachedEntry::Link {
                 target_url,
                 expires_at,
             })) => {
-                if is_expired(expires_at) {
-                    return Err(ApiError::Gone);
-                }
-                return redirect_response(&target_url, &code);
+                return Ok(RedirectTarget {
+                    target_url,
+                    expires_at,
+                });
             }
             Ok(Some(CachedEntry::Deleted)) => return Err(ApiError::NotFound),
             Ok(None) => {}
@@ -35,18 +59,12 @@ pub async fn redirect(
         }
     }
 
-    let target = repository::find_redirect(&state.pool, &code)
+    let target = repository::find_redirect(&state.pool, code)
         .await?
         .ok_or(ApiError::NotFound)?;
 
-    if is_expired(target.expires_at) {
-        return Err(ApiError::Gone);
-    }
-
     if let Some(cache) = &state.cache
-        && let Err(error) = cache
-            .set(&code, &target.target_url, target.expires_at)
-            .await
+        && let Err(error) = cache.set(code, &target.target_url, target.expires_at).await
     {
         // The redirect already has everything it needs; a cache failure only
         // costs the next request another database read.
@@ -57,7 +75,7 @@ pub async fn redirect(
         );
     }
 
-    redirect_response(&target.target_url, &code)
+    Ok(target)
 }
 
 fn is_expired(expires_at: Option<chrono::DateTime<Utc>>) -> bool {

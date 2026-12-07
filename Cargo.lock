@@ -1895,8 +1895,26 @@ dependencies = [
  "chrono",
  "figment",
  "serde",
+ "serde_json",
  "thiserror",
  "url",
+]
+
+[[package]]
+name = "redixer-worker"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "dotenvy",
+ "redis",
+ "redixer-core",
+ "serde_json",
+ "sqlx",
+ "testcontainers-modules",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

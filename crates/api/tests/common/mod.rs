@@ -9,6 +9,7 @@ use axum::http::{HeaderMap, Request, StatusCode};
 use http_body_util::BodyExt;
 use redixer_api::{build_router, connect_redis};
 use redixer_core::Config;
+use redixer_core::events::{DEFAULT_CLICK_CONSUMER_GROUP, DEFAULT_CLICK_STREAM_KEY};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use testcontainers_modules::postgres::Postgres;
@@ -17,7 +18,7 @@ use testcontainers_modules::testcontainers::runners::AsyncRunner;
 use testcontainers_modules::testcontainers::{ContainerAsync, ImageExt};
 use tower::ServiceExt;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct TestOptions {
     /// Starts Redis (or connects to `TEST_REDIS_URL`) and enables the cache and
     /// rate limiter. Tests that do not need Redis skip the extra container.
@@ -25,6 +26,9 @@ pub struct TestOptions {
     pub cache_ttl_seconds: u64,
     pub rate_limit_capacity: u32,
     pub rate_limit_refill_per_second: f64,
+    /// Tests that assert on stream contents use a unique key so they do not
+    /// share state through a developer's local Redis.
+    pub click_stream_key: String,
 }
 
 impl Default for TestOptions {
@@ -34,6 +38,7 @@ impl Default for TestOptions {
             cache_ttl_seconds: 3600,
             rate_limit_capacity: 30,
             rate_limit_refill_per_second: 0.5,
+            click_stream_key: DEFAULT_CLICK_STREAM_KEY.to_owned(),
         }
     }
 }
@@ -41,6 +46,9 @@ impl Default for TestOptions {
 pub struct TestApp {
     router: axum::Router,
     pub pool: PgPool,
+    /// Connection to the test Redis, when `TestOptions::redis` is enabled.
+    pub redis: Option<redis::aio::ConnectionManager>,
+    pub click_stream_key: String,
     _postgres: Option<ContainerAsync<Postgres>>,
     _redis: Option<ContainerAsync<Redis>>,
 }
@@ -120,13 +128,22 @@ impl TestApp {
             cache_ttl_seconds: options.cache_ttl_seconds,
             rate_limit_capacity: options.rate_limit_capacity,
             rate_limit_refill_per_second: options.rate_limit_refill_per_second,
+            click_stream_key: options.click_stream_key.clone(),
+            click_consumer_group: DEFAULT_CLICK_CONSUMER_GROUP.to_owned(),
+            click_stream_max_len: 100_000,
+            worker_consumer_name: "test-worker".to_owned(),
+            worker_batch_size: 100,
+            worker_block_ms: 5_000,
+            worker_claim_idle_ms: 60_000,
         };
 
-        let router = build_router(pool.clone(), config, redis);
+        let router = build_router(pool.clone(), config, redis.clone());
 
         Self {
             router,
             pool,
+            redis,
+            click_stream_key: options.click_stream_key,
             _postgres: postgres,
             _redis: redis_container,
         }

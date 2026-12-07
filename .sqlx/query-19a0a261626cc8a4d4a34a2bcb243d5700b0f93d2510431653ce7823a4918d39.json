@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT total_clicks, last_clicked_at\n        FROM link_stats\n        WHERE code = $1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "total_clicks",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "link_stats",
+            "name": "total_clicks"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "last_clicked_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "link_stats",
+            "name": "last_clicked_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "19a0a261626cc8a4d4a34a2bcb243d5700b0f93d2510431653ce7823a4918d39"
+}

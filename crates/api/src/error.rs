@@ -12,6 +12,8 @@ pub enum ApiError {
     #[error("link not found")]
     NotFound,
     #[error("{0}")]
+    BadRequest(String),
+    #[error("{0}")]
     Conflict(String),
     #[error("link has expired")]
     Gone,
@@ -28,6 +30,7 @@ impl IntoResponse for ApiError {
         let (status, message) = match self {
             Self::Validation(error) => (StatusCode::BAD_REQUEST, error.to_string()),
             Self::NotFound => (StatusCode::NOT_FOUND, "link not found".to_owned()),
+            Self::BadRequest(message) => (StatusCode::BAD_REQUEST, message),
             Self::Conflict(message) => (StatusCode::CONFLICT, message),
             Self::Gone => (StatusCode::GONE, "link has expired".to_owned()),
             Self::RateLimited {

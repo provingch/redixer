@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        WITH new_events AS (\n            INSERT INTO click_events (event_id, code, clicked_at)\n            SELECT * FROM unnest($1::TEXT[], $2::TEXT[], $3::TIMESTAMPTZ[])\n            ON CONFLICT (event_id) DO NOTHING\n            RETURNING code, clicked_at\n        ),\n        updated_totals AS (\n            INSERT INTO link_stats (code, total_clicks, last_clicked_at)\n            SELECT code, count(*), max(clicked_at)\n            FROM new_events\n            GROUP BY code\n            ON CONFLICT (code) DO UPDATE\n            SET total_clicks = link_stats.total_clicks + EXCLUDED.total_clicks,\n                last_clicked_at = GREATEST(link_stats.last_clicked_at, EXCLUDED.last_clicked_at)\n            RETURNING 1\n        ),\n        updated_daily AS (\n            INSERT INTO link_daily_stats (code, day, clicks)\n            SELECT code, (clicked_at AT TIME ZONE 'UTC')::DATE, count(*)\n            FROM new_events\n            GROUP BY code, (clicked_at AT TIME ZONE 'UTC')::DATE\n            ON CONFLICT (code, day) DO UPDATE\n            SET clicks = link_daily_stats.clicks + EXCLUDED.clicks\n            RETURNING 1\n        )\n        SELECT count(*) AS \"processed!\" FROM new_events\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "processed!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "TextArray",
+        "TimestamptzArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "c548e27de86ca238867973fb37fa4e4dd7232bfba4374785782534dcd979a5c1"
+}

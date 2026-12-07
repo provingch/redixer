@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use redixer_core::Link;
 use redixer_core::short_code::{encode_base62, is_reserved_alias};
 use sqlx::PgPool;
@@ -128,6 +128,71 @@ pub async fn soft_delete(pool: &PgPool, code: &str) -> Result<bool, sqlx::Error>
     .await?;
 
     Ok(result.rows_affected() == 1)
+}
+
+#[derive(Debug)]
+pub struct LinkStats {
+    pub total_clicks: i64,
+    pub last_clicked_at: Option<DateTime<Utc>>,
+}
+
+/// Returns zeroed stats when the worker has not aggregated a click yet.
+pub async fn find_stats(pool: &PgPool, code: &str) -> Result<LinkStats, sqlx::Error> {
+    struct StatsRow {
+        total_clicks: i64,
+        last_clicked_at: DateTime<Utc>,
+    }
+
+    let row = sqlx::query_as!(
+        StatsRow,
+        r#"
+        SELECT total_clicks, last_clicked_at
+        FROM link_stats
+        WHERE code = $1
+        "#,
+        code,
+    )
+    .fetch_optional(pool)
+    .await?;
+
+    Ok(match row {
+        Some(row) => LinkStats {
+            total_clicks: row.total_clicks,
+            last_clicked_at: Some(row.last_clicked_at),
+        },
+        None => LinkStats {
+            total_clicks: 0,
+            last_clicked_at: None,
+        },
+    })
+}
+
+#[derive(Debug)]
+pub struct DailyClicks {
+    pub day: NaiveDate,
+    pub clicks: i64,
+}
+
+pub async fn daily_clicks(
+    pool: &PgPool,
+    code: &str,
+    start: NaiveDate,
+    end: NaiveDate,
+) -> Result<Vec<DailyClicks>, sqlx::Error> {
+    sqlx::query_as!(
+        DailyClicks,
+        r#"
+        SELECT day, clicks
+        FROM link_daily_stats
+        WHERE code = $1 AND day BETWEEN $2 AND $3
+        ORDER BY day
+        "#,
+        code,
+        start,
+        end,
+    )
+    .fetch_all(pool)
+    .await
 }
 
 fn map_insert_error(error: sqlx::Error) -> ApiError {

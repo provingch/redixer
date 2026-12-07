@@ -1,4 +1,5 @@
 pub mod cache;
+pub mod clicks;
 pub mod error;
 pub mod rate_limit;
 pub mod repository;

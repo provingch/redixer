@@ -6,13 +6,15 @@ use figment::providers::Env;
 use serde::Deserialize;
 
 use crate::error::ConfigError;
+use crate::events::{DEFAULT_CLICK_CONSUMER_GROUP, DEFAULT_CLICK_STREAM_KEY};
 
 #[derive(Clone, Deserialize)]
 pub struct Config {
     /// PostgreSQL connection string.
     #[serde(default)]
     pub database_url: String,
-    /// Redis connection string used for the redirect cache and rate limiter.
+    /// Redis connection string used for the redirect cache, rate limiter, and
+    /// click stream.
     #[serde(default = "default_redis_url")]
     pub redis_url: String,
     /// Address the HTTP server binds to.
@@ -33,6 +35,27 @@ pub struct Config {
     /// Tokens added per second to the API rate-limit bucket.
     #[serde(default = "default_rate_limit_refill_per_second")]
     pub rate_limit_refill_per_second: f64,
+    /// Redis Stream that receives click events from the API.
+    #[serde(default = "default_click_stream_key")]
+    pub click_stream_key: String,
+    /// Consumer group shared by worker instances.
+    #[serde(default = "default_click_consumer_group")]
+    pub click_consumer_group: String,
+    /// Approximate stream length before Redis trims old entries.
+    #[serde(default = "default_click_stream_max_len")]
+    pub click_stream_max_len: usize,
+    /// Stable consumer name used by the worker.
+    #[serde(default = "default_worker_consumer_name")]
+    pub worker_consumer_name: String,
+    /// Maximum number of events the worker processes per batch.
+    #[serde(default = "default_worker_batch_size")]
+    pub worker_batch_size: usize,
+    /// How long `XREADGROUP` blocks waiting for new events.
+    #[serde(default = "default_worker_block_ms")]
+    pub worker_block_ms: u64,
+    /// Minimum idle time before the worker reclaims a pending event.
+    #[serde(default = "default_worker_claim_idle_ms")]
+    pub worker_claim_idle_ms: u64,
 }
 
 impl Config {
@@ -90,6 +113,41 @@ impl Config {
                 "REDIXER_RATE_LIMIT_REFILL_PER_SECOND must be a positive number",
             ));
         }
+        if self.click_stream_key.trim().is_empty() {
+            return Err(ConfigError::Invalid(
+                "REDIXER_CLICK_STREAM_KEY must not be empty",
+            ));
+        }
+        if self.click_consumer_group.trim().is_empty() {
+            return Err(ConfigError::Invalid(
+                "REDIXER_CLICK_CONSUMER_GROUP must not be empty",
+            ));
+        }
+        if self.click_stream_max_len == 0 {
+            return Err(ConfigError::Invalid(
+                "REDIXER_CLICK_STREAM_MAX_LEN must be greater than zero",
+            ));
+        }
+        if self.worker_consumer_name.trim().is_empty() {
+            return Err(ConfigError::Invalid(
+                "REDIXER_WORKER_CONSUMER_NAME must not be empty",
+            ));
+        }
+        if self.worker_batch_size == 0 {
+            return Err(ConfigError::Invalid(
+                "REDIXER_WORKER_BATCH_SIZE must be greater than zero",
+            ));
+        }
+        if self.worker_block_ms == 0 {
+            return Err(ConfigError::Invalid(
+                "REDIXER_WORKER_BLOCK_MS must be greater than zero",
+            ));
+        }
+        if self.worker_claim_idle_ms == 0 {
+            return Err(ConfigError::Invalid(
+                "REDIXER_WORKER_CLAIM_IDLE_MS must be greater than zero",
+            ));
+        }
 
         let public_url = url::Url::parse(&self.public_base_url).map_err(|_| {
             ConfigError::Invalid("REDIXER_PUBLIC_BASE_URL must be a valid absolute URL")
@@ -124,6 +182,13 @@ impl fmt::Debug for Config {
                 "rate_limit_refill_per_second",
                 &self.rate_limit_refill_per_second,
             )
+            .field("click_stream_key", &self.click_stream_key)
+            .field("click_consumer_group", &self.click_consumer_group)
+            .field("click_stream_max_len", &self.click_stream_max_len)
+            .field("worker_consumer_name", &self.worker_consumer_name)
+            .field("worker_batch_size", &self.worker_batch_size)
+            .field("worker_block_ms", &self.worker_block_ms)
+            .field("worker_claim_idle_ms", &self.worker_claim_idle_ms)
             .finish()
     }
 }
@@ -154,4 +219,32 @@ fn default_rate_limit_capacity() -> u32 {
 
 fn default_rate_limit_refill_per_second() -> f64 {
     0.5
+}
+
+fn default_click_stream_key() -> String {
+    DEFAULT_CLICK_STREAM_KEY.to_owned()
+}
+
+fn default_click_consumer_group() -> String {
+    DEFAULT_CLICK_CONSUMER_GROUP.to_owned()
+}
+
+fn default_click_stream_max_len() -> usize {
+    100_000
+}
+
+fn default_worker_consumer_name() -> String {
+    "worker-1".to_owned()
+}
+
+fn default_worker_batch_size() -> usize {
+    100
+}
+
+fn default_worker_block_ms() -> u64 {
+    5_000
+}
+
+fn default_worker_claim_idle_ms() -> u64 {
+    60_000
 }
