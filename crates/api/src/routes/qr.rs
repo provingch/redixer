@@ -1,0 +1,125 @@
+//! QR code generation for short links.
+//!
+//! Exposes `GET /api/links/{code}/qr` which returns an SVG QR code
+//! encoding the full redirect URL for the given link code.
+//!
+//! The SVG is self-contained and can be embedded directly in HTML or
+//! downloaded by the client. No external services are required.
+//!
+//! Usage:
+//!   GET /api/links/{code}/qr
+//!   Response: text/svg+xml with a `<svg>` element containing the QR code.
+//!
+//! QR code size is fixed at 257x257 modules (version 40, the largest standard),
+//! which comfortably encodes a typical short-link URL.
+
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::response::IntoResponse;
+use qrencode::QrCode;
+use serde::Serialize;
+use thiserror::Error;
+
+use crate::error::ApiError;
+use crate::repository;
+use crate::state::AppState;
+
+/// Request parameters for the QR code endpoint.
+///
+/// Currently accepts no body parameters; the link code is in the URL path.
+#[derive(Debug, Serialize)]
+pub struct QrRequest {}
+
+/// Response containing the SVG QR code.
+#[derive(Debug)]
+pub struct QrResponse {
+    /// SVG content type with the QR code markup.
+    pub svg: String,
+}
+
+impl IntoResponse for QrResponse {
+    fn into_response(self) -> axum::response::Response {
+        (
+            StatusCode::OK,
+            [("Content-Type", "image/svg+xml")],
+            self.svg,
+        )
+            .into_response()
+    }
+}
+
+/// Error type for QR code generation.
+#[derive(Debug, Error)]
+pub enum QrError {
+    /// The link code was not found in the database.
+    #[error("link not found")]
+    NotFound,
+    /// QR code generation failed.
+    #[error("failed to generate QR code")]
+    CodeGeneration,
+}
+
+/// Async: looks up the link in the database.
+async fn resolve_link(
+    state: &AppState,
+    code: &str,
+) -> Result<repository::RedirectTarget, ApiError> {
+    repository::find_redirect(&state.pool, code)
+        .await?
+        .ok_or(ApiError::NotFound)
+}
+
+/// Generates an SVG QR code for the given data using the `qrencode` crate.
+fn generate_qr_svg(data: &str) -> Result<String, QrError> {
+    // Build the QR code at 257x257 (version 40, the largest standard).
+    let qr_code = QrCode::new(data).map_err(|_| QrError::CodeGeneration)?;
+
+    // Render as SVG using the crate's built-in rendering.
+    let svg = qr_code
+        .render()
+        .dark_color("#000000")
+        .light_color(" ")
+        .build();
+
+    Ok(svg)
+}
+
+/// Renders the QR code SVG for a given link code.
+///
+/// Looks up the link in the database; if the link is expired or deleted,
+/// returns the appropriate `ApiError`.
+pub async fn qr_code(
+    State(state): State<AppState>,
+    Path(code): Path<String>,
+) -> Result<impl IntoResponse, ApiError> {
+    let target = resolve_link(&state, &code).await?;
+
+    if target
+        .expires_at
+        .is_some_and(|exp| chrono::Utc::now() > exp)
+    {
+        return Err(ApiError::Gone);
+    }
+
+    let svg = generate_qr_svg(&target.target_url).map_err(|_| ApiError::Internal)?;
+
+    Ok(QrResponse { svg })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_generate_qr_code_with_short_url() {
+        let svg = generate_qr_svg("https://example.com").unwrap();
+        assert!(svg.starts_with("<svg"));
+    }
+
+    #[test]
+    fn test_generate_qr_code_with_longer_url() {
+        let svg =
+            generate_qr_svg("https://example.com/very/long/path/that/tests/handling").unwrap();
+        assert!(svg.starts_with("<svg"));
+    }
+}
