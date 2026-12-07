@@ -9,7 +9,7 @@ COPY crates ./crates
 COPY migrations ./migrations
 COPY .sqlx ./.sqlx
 ENV SQLX_OFFLINE=true
-RUN cargo build --release --locked -p redixer-api
+RUN cargo build --release --locked -p redixer-api -p redixer-worker
 
 FROM debian:bookworm-slim AS runtime
 RUN apt-get update \
@@ -18,6 +18,7 @@ RUN apt-get update \
 RUN useradd --system --uid 10001 --create-home --shell /usr/sbin/nologin redixer
 
 COPY --from=builder /app/target/release/redixer-api /usr/local/bin/redixer-api
+COPY --from=builder /app/target/release/redixer-worker /usr/local/bin/redixer-worker
 
 USER redixer
 EXPOSE 8080

@@ -5,7 +5,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: redixer-api:latest
+    image: redixer:latest
     restart: unless-stopped
     environment:
       REDIXER_DATABASE_URL: postgres://redixer:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/redixer
@@ -16,6 +16,8 @@ services:
       REDIXER_CACHE_TTL_SECONDS: "3600"
       REDIXER_RATE_LIMIT_CAPACITY: "30"
       REDIXER_RATE_LIMIT_REFILL_PER_SECOND: "0.5"
+      REDIXER_CLICK_STREAM_KEY: redixer:clicks
+      REDIXER_CLICK_STREAM_MAX_LEN: "100000"
       RUST_LOG: info,redixer_api=debug
     ports:
       # Bind to loopback and let a reverse proxy (nginx/Caddy) terminate TLS.
@@ -30,6 +32,31 @@ services:
       interval: 10s
       timeout: 3s
       retries: 5
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: redixer:latest
+    entrypoint: ["/usr/local/bin/redixer-worker"]
+    restart: unless-stopped
+    environment:
+      REDIXER_DATABASE_URL: postgres://redixer:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/redixer
+      REDIXER_REDIS_URL: redis://redis:6379
+      REDIXER_DATABASE_MAX_CONNECTIONS: "5"
+      REDIXER_CLICK_STREAM_KEY: redixer:clicks
+      REDIXER_CLICK_CONSUMER_GROUP: redixer-workers
+      REDIXER_CLICK_STREAM_MAX_LEN: "100000"
+      REDIXER_WORKER_CONSUMER_NAME: worker-1
+      REDIXER_WORKER_BATCH_SIZE: "100"
+      REDIXER_WORKER_BLOCK_MS: "5000"
+      REDIXER_WORKER_CLAIM_IDLE_MS: "60000"
+      RUST_LOG: info,redixer_worker=debug
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
 
   postgres:
     image: postgres:17-alpine
@@ -46,7 +73,7 @@ services:
       timeout: 3s
       retries: 10
 
-  # Cache and rate-limit store; not published outside the Compose network.
+  # Cache, rate-limit store, and click stream; not published outside Compose.
   redis:
     image: redis:7-alpine
     restart: unless-stopped
