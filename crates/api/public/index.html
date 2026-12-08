@@ -1,188 +1,351 @@
 <!DOCTYPE html>
 <html lang="es">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>redixer - Acortador de URLs</title>
-  <style>
-    :root { color-scheme: light dark; --accent: #ff5a3c; }
-    * { box-sizing: border-box; }
-    body { margin: 0; min-height: 100vh; font: 16px/1.5 system-ui, sans-serif; background: #f8f9fa; color: #343a40; }
-    • { margin-top: 2rem; }
-    .container { max-width: 640px; margin: 0 auto; padding: 2rem; }
-    .card { background: white; border-radius: 8px; padding: 1.5rem; margin-bottom: 1rem; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
-    h1 { margin: 0; font-size: 1.75rem; color: #1a1a1a; }
-    .accent { color: var(--accent); }
-    .form-group { margin-bottom: 1rem; }
-    .form-group label { display: block; margin-bottom: .4rem; font-weight: 500; }
-    .form-group input, .form-group select { width: 100%; padding: .6rem .8rem; border: 1px solid #d1d5db; border-radius: 6px; font: inherit; }
-    .form-group input:focus, .form-group select:focus { outline: none; border-color: #9ca3af; }
-    .btn { display: inline-block; padding: .6rem 1rem; font: inherit; font-weight: 500; color: white; background: var(--accent); border: none; border-radius: 6px; cursor: pointer; width: 100%; }
-    .btn-secondary { background: #6b7280; width: auto; }
-    .btn:hover { filter: brightness(1.1); }
-    .link-card { padding: 1rem; border: 1px solid #e5e7eb; border-radius: 6px; margin-bottom: .5rem; }
-    .link-code { font-family: monospace; background: #f3f4f6; padding: .2rem .4rem; border-radius: 4px; word-break: break-all; }
-    .status-badge { padding: .2rem .4rem; border-radius: 4px; font-size: .75rem; font-weight: 500; }
-    .status-active { background: #d1e7e2; color: #05668c; }
-    .status-expired { background: #fecaca; color: #991b1b; }
-    .no-links { text-align: center; color: #6b7280; padding: 2rem; }
-    a { color: var(--accent); text-decoration: none; }
-    a:hover { text-decoration: underline; }
-    @media (prefers-color-scheme: dark) {
-      body { background: #111827; color: #f3f4f6; }
-      .card { background: #1f2937; }
-    }
-  </style>
+<meta charset="utf-8">
+<title>Redixer</title>
+<meta name="claude:search" content="Acortador de URLs llamado Redixer con inicio de sesión. Cada usuario ve solo sus enlaces cortos, copia, pausa, vence o elimina enlaces y mira estadísticas de clicks por día, origen y dispositivo. Opciones por enlace: etiquetas, límite de clicks, UTM, código QR y exportar CSV. Diseño oscuro y claro con degradado coral a naranja, parecido a Bitly o Dub.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap">
+<style>
+:root{--bg:#F5F6F8;--sf:#fff;--sf2:#EEF0F3;--ln:#E0E4EA;--tx:#161B22;--mu:#5B6573;--ac:#E8452C;--g:linear-gradient(135deg,#FF4D4D,#FF9A3C);--ok:#1A7F37;--wa:#9A6700;--er:#CF222E;--sh:0 8px 30px rgba(22,27,34,.08);--sans:Inter,"Segoe UI",Helvetica,Arial,sans-serif;--mono:"JetBrains Mono",Menlo,Consolas,monospace;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0D1117;--sf:#161B22;--sf2:#1D242E;--ln:#2A3340;--tx:#F0F6FC;--mu:#8B96A5;--ac:#FF6B3D;--ok:#3FB950;--wa:#D29922;--er:#F85149;--sh:0 8px 30px rgba(0,0,0,.4);color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0D1117;--sf:#161B22;--sf2:#1D242E;--ln:#2A3340;--tx:#F0F6FC;--mu:#8B96A5;--ac:#FF6B3D;--ok:#3FB950;--wa:#D29922;--er:#F85149;--sh:0 8px 30px rgba(0,0,0,.4);color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*,*::before,*::after{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:400 15px/1.5 var(--sans);min-height:100vh}
+[hidden]{display:none!important}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+.logo{width:132px;height:29px;display:block;color:var(--tx)}
+.btn{border:1px solid var(--ln);background:var(--sf);border-radius:10px;padding:9px 14px;font-weight:600;display:inline-flex;align-items:center;gap:7px}
+.btn:hover{background:var(--sf2)}
+.btn.pri{background:var(--g);border:0;color:#1A0B05;padding:11px 20px}
+.btn.pri:hover{filter:brightness(1.06)}
+.btn.sm{padding:6px 10px;font-size:13px}
+.btn.dng{color:var(--er)}
+.ib{width:34px;height:34px;border-radius:9px;border:1px solid transparent;background:none;display:grid;place-items:center;color:var(--mu)}
+.ib:hover{background:var(--sf2);color:var(--tx)}
+.ic{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+input,select{width:100%;background:var(--bg);border:1px solid var(--ln);border-radius:10px;padding:11px 13px}
+input::placeholder{color:var(--mu)}
+label{display:block;font-size:13px;font-weight:600;margin-bottom:6px}
+/* auth */
+#auth{display:grid;grid-template-columns:1.1fr 1fr;min-height:100vh}
+.hero{padding:48px 56px;display:flex;flex-direction:column;justify-content:space-between;background:#0D1117;color:#F0F6FC;position:relative;overflow:hidden}
+.hero .logo{color:#F0F6FC;--ac:#FF6B3D}
+.hero::after{content:"";position:absolute;right:-120px;bottom:-140px;width:420px;height:420px;border-radius:50%;background:var(--g);opacity:.16;filter:blur(40px)}
+.hero h1{font-size:clamp(32px,4.2vw,52px);line-height:1.05;letter-spacing:-.03em;margin:0 0 14px;max-width:11em}
+.hero p{color:#8B96A5;max-width:30em;margin:0}
+.demo{font-family:var(--mono);font-size:14px;margin:36px 0;position:relative;z-index:1}
+.long{color:#8B96A5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;animation:shrink 1.6s .5s cubic-bezier(.7,0,.3,1) forwards}
+.short{display:inline-block;margin-top:12px;padding:12px 18px;border-radius:12px;background:var(--g);color:#1A0B05;font-weight:700;font-size:20px;animation:pop .5s 1.7s backwards}
+@keyframes shrink{to{max-width:9ch;opacity:.35}}
+@keyframes pop{from{opacity:0;transform:translateY(8px) scale(.96)}}
+.formwrap{display:grid;place-items:center;padding:32px 24px}
+.card{background:var(--sf);border:1px solid var(--ln);border-radius:16px}
+.authcard{width:100%;max-width:400px;padding:28px;box-shadow:var(--sh)}
+.tabs{display:grid;grid-template-columns:1fr 1fr;background:var(--bg);border-radius:10px;padding:4px;margin-bottom:22px}
+.tabs button{border:0;background:none;padding:8px;border-radius:7px;font-weight:600;color:var(--mu)}
+.tabs button[aria-selected=true]{background:var(--sf);color:var(--tx);box-shadow:0 1px 3px rgba(0,0,0,.15)}
+.gb{width:100%;justify-content:center;background:#fff;color:#1F1F1F;border-color:#DADCE0;padding:11px 14px}.gb:hover{background:#F6F7F8}
+.or{display:flex;align-items:center;gap:12px;color:var(--mu);font-size:13px;margin:18px 0}.or::before,.or::after{content:"";flex:1;height:1px;background:var(--ln)}
+.f{margin-bottom:14px}
+.err{color:var(--er);font-size:13px;min-height:20px;margin:0 0 8px}
+.note{color:var(--mu);font-size:12.5px;margin:16px 0 0}
+/* app */
+.bar{display:flex;align-items:center;justify-content:space-between;padding:14px 24px;border-bottom:1px solid var(--ln);background:var(--sf);position:sticky;top:env(safe-area-inset-top,0px);z-index:5}
+.bar .r{display:flex;align-items:center;gap:6px}
+.who{font-size:13px;color:var(--mu);margin-right:6px;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+main{max-width:980px;margin:0 auto;padding:28px 20px 80px}
+.make{padding:22px;margin-bottom:18px;border-color:transparent;background:linear-gradient(var(--sf),var(--sf)) padding-box,var(--g) border-box;border:1.5px solid transparent}
+.make h2{margin:0 0 12px;font-size:18px;letter-spacing:-.01em}
+.mrow{display:flex;gap:10px}
+.mrow input{font-family:var(--mono);font-size:14px;padding:14px}
+.opts{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:14px}
+.tg{background:none;border:0;color:var(--mu);font-weight:600;font-size:13px;padding:10px 0 0}
+.res{margin-top:14px;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px;border-radius:10px;background:var(--sf2)}
+.res code{font-family:var(--mono);font-weight:700;overflow:hidden;text-overflow:ellipsis}
+.ov{display:flex;align-items:flex-end;justify-content:space-between;gap:20px;padding:20px 22px;margin-bottom:26px;flex-wrap:wrap}
+.nums{display:flex;gap:34px}
+.nums b{display:block;font-size:28px;line-height:1.1;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.nums span{color:var(--mu);font-size:13px}
+.tools{display:flex;gap:10px;align-items:center;margin-bottom:14px;flex-wrap:wrap}
+.tools h2{margin:0 auto 0 0;font-size:18px}
+.tools input{max-width:260px}
+.seg{display:flex;background:var(--sf);border:1px solid var(--ln);border-radius:10px;padding:3px}
+.seg button{border:0;background:none;padding:6px 11px;border-radius:7px;font-size:13px;font-weight:600;color:var(--mu)}
+.seg button[aria-pressed=true]{background:var(--sf2);color:var(--tx)}
+.row{display:grid;grid-template-columns:1fr 150px auto;align-items:center;gap:16px;padding:16px 18px;margin-bottom:10px}
+.row:hover{border-color:var(--mu)}
+.top{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.lk{font-family:var(--mono);font-size:14px;color:var(--tx);text-decoration:none;font-weight:500}
+.lk b{color:var(--ac);font-weight:700}
+.dest{margin:3px 0;color:var(--mu);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:46ch}
+.meta{display:flex;gap:14px;font-size:12.5px;color:var(--mu)}
+.badge{font-size:12px;font-weight:600;padding:2px 9px;border-radius:99px;border:1px solid currentColor}
+.s-active{color:var(--ok)}.s-paused{color:var(--wa)}.s-expired{color:var(--er)}
+.clk{text-align:right}
+.clk strong{font-size:20px;font-variant-numeric:tabular-nums}
+.clk span{color:var(--mu);font-size:13px;margin-left:4px}
+.clk svg{display:block;margin-left:auto}
+.acts{display:flex;gap:2px}
+.empty{text-align:center;color:var(--mu);padding:40px 20px;border:1.5px dashed var(--ln);border-radius:16px}
+/* drawer */
+#veil{position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:20}
+#dr{position:fixed;top:0;right:0;bottom:0;width:min(440px,100%);background:var(--sf);border-left:1px solid var(--ln);z-index:21;overflow:auto;padding:calc(22px + env(safe-area-inset-top,0px)) 22px calc(22px + env(safe-area-inset-bottom,0px));box-shadow:var(--sh);animation:sl .22s ease-out}
+@keyframes sl{from{transform:translateX(30px);opacity:0}}
+#dr h3{margin:0;font-family:var(--mono);font-size:18px}
+.dh{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:4px}
+.big{display:flex;align-items:baseline;gap:8px;margin:18px 0 4px}
+.big b{font-size:44px;line-height:1;letter-spacing:-.03em}
+.sec{margin-top:24px}
+.sec h4{margin:0 0 10px;font-size:13px;color:var(--mu);font-weight:600}
+.br{display:grid;grid-template-columns:90px 1fr 36px;gap:10px;align-items:center;font-size:13.5px;margin-bottom:7px}
+.br i{display:block;height:8px;border-radius:4px;background:var(--g)}
+.br em{font-style:normal;color:var(--mu);text-align:right;font-variant-numeric:tabular-nums}
+.ol{display:grid;gap:12px}
+.chart rect{fill:url(#bg)}
+.chart text{fill:var(--mu);font-size:11px;font-family:var(--sans)}
+#toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--tx);color:var(--bg);padding:10px 16px;border-radius:10px;font-weight:600;font-size:14px;z-index:40}
+body{background:radial-gradient(900px 360px at 88% -140px,rgba(255,107,61,.15),transparent 70%),var(--bg);background-attachment:fixed}
+.bar::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px;background:var(--g)}
+.hero{background-image:radial-gradient(rgba(255,255,255,.07) 1px,transparent 1px);background-size:22px 22px}
+.hero h1{font-weight:800}
+.make h2{font-size:22px;font-weight:800;letter-spacing:-.025em}
+.tile{flex:none;width:40px;height:40px;border-radius:12px;display:grid;place-items:center;background:var(--g);color:#1A0B05}
+.tile.s-paused,.tile.s-expired{background:var(--sf2);color:var(--mu)}
+.chip{border:1px solid var(--ln);background:var(--sf2);border-radius:99px;padding:1px 10px;font-size:12px;font-weight:600;color:var(--mu)}.chip:hover{color:var(--tx)}
+.lk{font-size:15.5px}
+#qr svg{width:100%;height:100%;display:block}
+main{max-width:1040px}
+.hero h1{font-size:clamp(38px,5.4vw,68px);letter-spacing:-.04em;line-height:1}
+.hero>*:not(.bigarrow){position:relative;z-index:1}
+.hero::after{display:none}
+.bigarrow{position:absolute;right:-24px;bottom:-24px;width:min(560px,92%);fill:none;stroke:#FF6B3D;stroke-width:11;stroke-linecap:round;stroke-linejoin:round;opacity:.3}
+.bigarrow path{stroke-dasharray:1;stroke-dashoffset:1;animation:draw .9s cubic-bezier(.6,0,.2,1) forwards}
+.bigarrow path:nth-child(2){animation-delay:.7s}.bigarrow path:nth-child(3){animation-delay:1.5s}
+@keyframes draw{to{stroke-dashoffset:0}}
+.make{background:var(--sf);border:1px solid var(--ln);padding:26px}
+.mrow{align-items:center}.mrow input{flex:1;min-width:0}
+.path{flex:0 0 56px;height:2px;background:repeating-linear-gradient(90deg,var(--ac) 0 6px,transparent 6px 12px);position:relative}
+.path::after{content:"";position:absolute;right:-2px;top:-4px;border:5px solid transparent;border-left:8px solid var(--ac);border-right:0}
+.out{font-family:var(--mono);font-size:13.5px;white-space:nowrap;padding:14px;border:1px dashed var(--ac);border-radius:10px;color:var(--mu)}.out b{color:var(--tx)}
+.row{border-left-width:3px}.row:has(.tile.s-active){border-left-color:var(--ac)}
+.tile{display:none}
+.lk{font-size:24px;font-weight:700;letter-spacing:-.02em}.lk i{font-style:normal;color:var(--ac);margin-right:1px}.lk b{color:var(--tx)}
+.dest::before{content:"↳";color:var(--ac);font-weight:700;margin-right:8px}
+.nums{align-items:flex-end}.nums div:nth-child(2){order:-1;margin-right:12px}
+.nums div:nth-child(2) b{font-size:68px;font-weight:800;letter-spacing:-.05em;color:var(--ac)}
+#sp svg{width:260px;height:60px}
+.tools h2{font-size:22px;font-weight:800;letter-spacing:-.02em}
+@media (max-width:820px){.path{display:none}.out{overflow:hidden;text-overflow:ellipsis}.nums div:nth-child(2) b{font-size:48px}.bigarrow{width:70%}}
+@media (prefers-reduced-motion:reduce){.bigarrow path{animation:none;stroke-dashoffset:0}}
+@media (max-width:820px){
+#auth{grid-template-columns:1fr}.hero{padding:28px 24px;min-height:0}.demo{margin:24px 0}
+.row{grid-template-columns:1fr auto}.clk{grid-row:2;text-align:left}.clk svg{margin:0}.acts{grid-row:2;grid-column:2}
+.mrow{flex-direction:column}.opts{grid-template-columns:1fr}.who{display:none}.tools input{max-width:none;flex:1}
+.nums{gap:22px}.dest{max-width:30ch}
+}
+@media (prefers-reduced-motion:reduce){.long,.short,#dr{animation:none}.long{max-width:9ch;opacity:.35}}
+</style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
 </head>
 <body>
-  <div class="container">
-    <h1>redixer</h1>
-    
-    <div id="app">
-      <!-- Auth Section -->
-      <div id="auth-section" class="card" style="margin-bottom: 1rem; display: block;">
-        <h3>Autenticación</h3>
-        <p>Usa tu API key para acceder a tus enlaces</p>
-        <div class="form-group"><input type="text" id="api-key" placeholder="redixer-XXXXXXXXXXXXXXXX" required></div>
-        <button class="btn" onclick="setAuthKey()">Conectar</button>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FF4D4D"/><stop offset="1" stop-color="#FF9A3C"/></linearGradient>
+<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FF9A3C"/><stop offset="1" stop-color="#FF4D4D"/></linearGradient>
+<symbol id="logo" viewBox="0 0 440 96"><g transform="scale(.75)"><rect width="128" height="128" rx="28" fill="url(#g)"/><g fill="none" stroke="#fff" stroke-width="11" stroke-linecap="round" stroke-linejoin="round" transform="translate(-6 4)"><path d="M44 40V92"/><path d="M44 66C44 50 56 40 74 40H90"/><path d="M80 26L94 40L80 54"/></g></g><g transform="translate(118 15) scale(1.1)"><g fill="none" stroke="currentColor" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 20V60M6 38C6 27 14 20 26 20"/><path transform="translate(40 0)" d="M6 40H34C34 28 28 20 20 20C11 20 6 28 6 40C6 52 11 60 20 60C27 60 31 57 34 52"/><path transform="translate(88 0)" d="M34 40C34 28 28 20 20 20C11 20 6 28 6 40C6 52 11 60 20 60C28 60 34 52 34 40M34 0V60"/><g transform="translate(136 0)"><path d="M6 20V60"/><circle cx="6" cy="3" r="5.5" fill="var(--ac)" stroke="none"/></g><path transform="translate(157 0)" d="M6 20L34 60M34 20L6 60" stroke="var(--ac)"/><path transform="translate(205 0)" d="M6 40H34C34 28 28 20 20 20C11 20 6 28 6 40C6 52 11 60 20 60C27 60 31 57 34 52"/><path transform="translate(253 0)" d="M6 20V60M6 38C6 27 14 20 26 20"/></g></g></symbol>
+<symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></symbol>
+<symbol id="i-open" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></symbol>
+<symbol id="i-stats" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></symbol>
+<symbol id="i-arrow" viewBox="0 0 24 24"><path d="M6 5v15"/><path d="M6 13c0-5 3-8 8-8h5"/><path d="M16 1.5l4 3.5-4 3.5"/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+<symbol id="i-out" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></symbol>
+<symbol id="i-theme" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3v18" /><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></symbol>
+</defs></svg>
+
+<section id="auth" hidden>
+  <div class="hero"><svg class="bigarrow" viewBox="0 0 128 128" aria-hidden="true"><path pathLength="1" d="M44 40V92"/><path pathLength="1" d="M44 66C44 50 56 40 74 40H90"/><path pathLength="1" d="M80 26L94 40L80 54"/></svg>
+    <svg class="logo" role="img" aria-label="redixer"><use href="#logo"/></svg>
+    <div>
+      <div class="demo" aria-hidden="true">
+        <div class="long">https://mitienda.com.py/colecciones/verano-2027/camisetas?utm_source=instagram&amp;utm_campaign=lanzamiento</div>
+        <span class="short">redixer/<span style="opacity:.75">verano</span></span>
       </div>
-
-      <!-- Dashboard Section -->
-      <div id="dashboard-section" class="card" style="display: none;">
-        <div class="form-group" style="margin-bottom: .5rem;">
-          <span>API Key: <span id="display-key">—</span></span>
-          <button class="btn btn-secondary" onclick="clearAuth()">Limpiar</button>
-        </div>
-
-        <!-- Create Link Form -->
-        <div class="form-group"><input type="url" id="new-url" placeholder="https://ejemplo.com" required></div>
-        <div class="form-group"><input type="text" id="new-alias" placeholder="Alias opcional (ej: mi-link)"></div>
-        <button class="btn" onclick="createLink()">Crear enlace</button>
-        <div id="create-status" style="margin-top: .5rem; font-size: .8rem;"></div>
-
-        <!-- Links List -->
-        <h3>Mis enlaces <span id="links-count">0</span></h3>
-        <div id="links-list">
-          <p class="no-links">Crea tu primer enlace arriba</p>
-        </div>
-
-        <!-- Stats Section -->
-        <div id="stats-section" class="card" style="display: none; margin-top: 1rem;">
-          <h3>Estadísticas</h3>
-          <p>Clicks: <span id="stats-clicks">0</span></p>
-          <p>Último click: <span id="stats-last">Nunca</span></p>
-          <button class="btn btn-secondary" onclick="hideStats()">Cerrar</button>
-        </div>
-      </div>
+      <h1>Acortá el enlace y mirá cuántos entran.</h1>
+      <p>Cada cuenta tiene sus propios enlaces, con clicks por día, origen y dispositivo.</p>
     </div>
   </div>
+  <div class="formwrap">
+    <div class="card authcard">
+      <div class="tabs" role="tablist">
+        <button role="tab" id="t-in" aria-selected="true">Entrar</button>
+        <button role="tab" id="t-up" aria-selected="false">Crear cuenta</button>
+      </div>
+      <button type="button" class="btn gb" id="gg"><svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>Continuar con Google</button>
+      <div class="or">o con correo</div>
+      <form id="af" novalidate>
+        <div class="f" id="fn" hidden><label for="nm">Nombre</label><input id="nm" autocomplete="name" placeholder="Tu nombre"></div>
+        <div class="f"><label for="em">Correo</label><input id="em" type="email" autocomplete="email" placeholder="vos@correo.com"></div>
+        <div class="f"><label for="pw">Contraseña</label><input id="pw" type="password" autocomplete="current-password" placeholder="Mínimo 6 caracteres"></div>
+        <p class="err" id="er" role="alert"></p>
+        <button class="btn pri" style="width:100%;justify-content:center" id="sb">Entrar</button>
+      </form>
+      <p class="note">Versión de prueba: los usuarios y enlaces se guardan solo en este navegador. Al conectar la API, el login y los enlaces pasan a ser del servidor.</p>
+    </div>
+  </div>
+</section>
 
-  <script>
-    let currentKey = null;
-    let baseUrl = location.origin + (location.port === '8080' ? '' : ':' + location.port);
-    
-    async function setAuthKey() {
-      const key = document.getElementById('api-key').value.trim();
-      if (!key) { alert('Ingresa tu API key'); return; }
-      if (!key.startsWith('redixer-')) { alert('La API key debe empezar por "redixer-"'); return; }
-      currentKey = key;
-      localStorage.setItem('redixer_api_key', key);
-      document.getElementById('display-key').textContent = key;
-      document.getElementById('auth-section').style.display = 'none';
-      document.getElementById('dashboard-section').style.display = 'block';
-      await fetchLinks();
-    }
-    
-    function clearAuth() {
-      currentKey = null;
-      localStorage.removeItem('redixer_api_key');
-      document.getElementById('display-key').textContent = '—';
-      document.getElementById('auth-section').style.display = 'block';
-      document.getElementById('dashboard-section').style.display = 'none';
-    }
-    
-    async function createLink() {
-      const url = document.getElementById('new-url').value;
-      const alias = document.getElementById('new-alias').value.trim();
-      if (!currentKey) { alert('Primero setea tu API Key'); return; }
-      const res = await fetch(`${baseUrl}/api/links`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Api-Key': currentKey
-        },
-        body: JSON.stringify({ url, alias })
-      });
-      const data = await res.json();
-      document.getElementById('create-status').textContent = data.message || `${res.status}`;
-      if (res.ok) {
-        document.getElementById('new-url').value = '';
-        document.getElementById('new-alias').value = '';
-        await fetchLinks();
-      }
-    }
-    
-    async function fetchLinks() {
-      if (!currentKey) return;
-      const res = await fetch(`${baseUrl}/api/links`, {
-        headers: { 'X-Api-Key': currentKey }
-      });
-      const links = await res.json();
-      renderLinks(links);
-    }
-    
-    function renderLinks(links) {
-      const container = document.getElementById('links-list');
-      const countEl = document.getElementById('links-count');
-      if (links.length === 0) {
-        container.innerHTML = '<p class="no-links">Crea tu primer enlace arriba</p>';
-        countEl.textContent = '0';
-        return;
-      }
-      countEl.textContent = links.length;
-      container.innerHTML = links.map(link => `
-        <div class="link-card">
-          <div style="display: flex; justify-content: space-between; align-items: center;">
-            <strong>Código:</strong> <span class="link-code">${link.code}</span>
-            <span class="status-badge status-${link.is_expired ? 'expired' : 'active'}">
-              ${link.is_expired ? 'Expirado' : 'Activo'}
-            </span>
-          </div>
-          <div style="margin-top: .5rem; font-size: .75rem; color: #6b7280;">
-            <a href="/${link.code}" target="_blank" rel="noopener">Ir al enlace</a>
-          </div>
-          <div style="margin-top: .5rem;">
-            <button onclick="showStats('${link.code}')" style="background: transparent; border: none; color: var(--accent); cursor: pointer; padding: 0; font-size: .8rem;">Ver stats</button>
-          </div>
-        </div>
-      `).join('');
-    }
-    
-    function showStats(code) {
-      document.getElementById('stats-section').style.display = 'block';
-      fetch(`${baseUrl}/api/links/${code}/stats`, {
-        headers: { 'X-Api-Key': currentKey }
-      })
-      .then(r => r.json())
-      .then(d => {
-        document.getElementById('stats-clicks').textContent = d.total_clicks || 0;
-        document.getElementById('stats-last').textContent = d.last_clicked_at ? new Date(d.last_clicked_at).toLocaleString() : 'Nunca';
-      });
-    }
-    
-    function hideStats() {
-      document.getElementById('stats-section').style.display = 'none';
-    }
-    
-    // Init: check for saved key
-    const savedKey = localStorage.getItem('redixer_api_key');
-    if (savedKey) {
-      currentKey = savedKey;
-      document.getElementById('display-key').textContent = savedKey;
-      document.getElementById('auth-section').style.display = 'none';
-      document.getElementById('dashboard-section').style.display = 'block';
-      fetchLinks();
-    }
-  </script>
+<div id="app" hidden>
+  <header class="bar">
+    <svg class="logo" role="img" aria-label="redixer"><use href="#logo"/></svg>
+    <div class="r">
+      <span class="who" id="who"></span>
+      <button class="ib" id="th" aria-label="Cambiar tema"><svg class="ic"><use href="#i-theme"/></svg></button>
+      <button class="btn sm" id="lo"><svg class="ic"><use href="#i-out"/></svg>Salir</button>
+    </div>
+  </header>
+  <main>
+    <form class="card make" id="mf" novalidate>
+      <h2>Acortá un enlace</h2>
+      <div class="mrow">
+        <input id="mu" type="url" inputmode="url" placeholder="Pegá la URL larga: https://..." aria-label="URL de destino">
+        <span class="path" aria-hidden="true"></span><div class="out" aria-hidden="true">redixer.zapto.org/<b id="pv">tu-alias</b></div><button class="btn pri">Acortar</button>
+      </div>
+      <button type="button" class="tg" id="tg" aria-expanded="false">Mostrar opciones</button>
+      <div class="opts" id="op" hidden>
+        <div><label for="ma">Alias (opcional)</label><input id="ma" placeholder="verano-2027" autocomplete="off"></div>
+        <div><label for="mt">Etiqueta (opcional)</label><input id="mt" maxlength="20" placeholder="Instagram" autocomplete="off"></div><div><label for="mx">Límite de clicks</label><input id="mx" type="number" min="0" inputmode="numeric" placeholder="Sin límite"></div><div><label for="me">Vencimiento</label><select id="me"><option value="0">Sin vencimiento</option><option value="1">En 1 día</option><option value="7">En 7 días</option><option value="30">En 30 días</option></select></div>
+      </div>
+      <p class="err" id="me2" role="alert" style="margin:10px 0 0;min-height:0"></p>
+      <div class="res" id="rs" hidden><code id="rc"></code><button type="button" class="btn sm" id="rb"><svg class="ic"><use href="#i-copy"/></svg>Copiar</button></div>
+    </form>
+    <section class="card ov" aria-label="Resumen">
+      <div class="nums"><div><b id="n1">0</b><span>Enlaces</span></div><div><b id="n2">0</b><span>Clicks totales</span></div><div><b id="n3">0</b><span>Activos</span></div></div>
+      <div id="sp"></div>
+    </section>
+    <div class="tools">
+      <h2>Mis enlaces</h2><button class="btn sm" id="csv">Exportar CSV</button>
+      <input id="q" type="search" placeholder="Buscar por código o destino" aria-label="Buscar">
+      <div class="seg" id="sg"><button data-f="all" aria-pressed="true">Todos</button><button data-f="active" aria-pressed="false">Activos</button><button data-f="paused" aria-pressed="false">Pausados</button><button data-f="expired" aria-pressed="false">Expirados</button></div>
+    </div>
+    <div id="ls"></div>
+  </main>
+  <div id="veil" hidden></div>
+  <aside id="dr" role="dialog" aria-modal="true" aria-label="Estadísticas del enlace" hidden></aside>
+</div>
+<div id="toast" role="status" hidden></div>
+
+<script>
+const HOST="redixer.zapto.org",$=s=>document.querySelector(s),DAY=864e5;
+const mem={},st={get(k){try{return localStorage.getItem(k)}catch(e){return mem[k]??null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){mem[k]=v}},del(k){try{localStorage.removeItem(k)}catch(e){delete mem[k]}}};
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const ic=n=>`<svg class="ic"><use href="#i-${n}"/></svg>`;
+const SL={active:"Activo",paused:"Pausado",expired:"Expirado"};
+const REF=["Directo","WhatsApp","Instagram","Google"],DEV=["Móvil","Escritorio","Tablet"];
+let user=null,links=[],filter="all",open=null,tt;
+
+/* ---- capa de datos: reemplazar por fetch a la API cuando exista ---- */
+const api={
+  load:e=>{const r=st.get("rdx:l:"+e);return r?JSON.parse(r):seed(e)},
+  save:()=>st.set("rdx:l:"+user.email,JSON.stringify(links))
+};
+function rnd(s){let x=0;for(const c of s)x=(x*31+c.charCodeAt(0))>>>0;return()=>(x=(x*1664525+1013904223)>>>0)/4294967296}
+function mk(code,url,age,base,o={}){const r=rnd(code),daily=Array.from({length:14},(_,i)=>Math.round(base*(.3+r()*1.2)*(.4+i/13))),t=daily.reduce((a,b)=>a+b,0);
+  const sp=(w,n)=>w.map((x,i)=>i<w.length-1?Math.round(n*x):0).map((v,i,a)=>i<a.length-1?v:n-a.slice(0,-1).reduce((p,q)=>p+q,0));
+  return{code,url,created:Date.now()-age*DAY,exp:o.exp||null,paused:!!o.paused,tag:o.tag||"",max:o.max||0,fb:"",daily,last:t?Date.now()-r()*36e5*40:null,ref:sp([.38,.32,.2,.1],t),dev:sp([.68,.27,.05],t)}}
+function seed(){return[mk("verano","https://mitienda.com.py/colecciones/verano-2027/camisetas?utm_source=instagram",12,14,{tag:"Instagram"}),mk("menu-hoy","https://pipirisnice.example/menu/almuerzo-ejecutivo",9,6,{tag:"Menú"}),mk("x7Kd2P","https://docs.google.com/forms/d/e/1FAIpQLSd-ejemplo/viewform",5,9,{exp:Date.now()+2*DAY,tag:"Formularios",max:200}),mk("promo","https://mitienda.com.py/promo-navidad",30,3,{exp:Date.now()-3*DAY,tag:"Navidad"}),mk("charla","https://youtu.be/ejemplo-charla-ctn",20,2,{paused:true,tag:"Charlas"})]}
+const total=l=>l.daily.reduce((a,b)=>a+b,0);
+const status=l=>l.paused?"paused":l.exp&&l.exp<Date.now()||l.max&&total(l)>=l.max?"expired":"active";
+function ago(t){if(!t)return"Sin clicks";const m=(Date.now()-t)/6e4;return m<2?"hace un momento":m<60?`hace ${m|0} min`:m<1440?`hace ${m/60|0} h`:`hace ${m/1440|0} d`}
+function left(t){const d=(t-Date.now())/DAY;return d<0?"Venció":d<1?"Vence hoy":`Vence en ${Math.ceil(d)} d`}
+function toast(m){const t=$("#toast");t.textContent=m;t.hidden=false;clearTimeout(tt);tt=setTimeout(()=>t.hidden=true,2000)}
+async function copy(c){const u=`https://${HOST}/${c}`;try{await navigator.clipboard.writeText(u);toast("Enlace copiado")}catch(e){try{const a=document.createElement("textarea");a.value=u;document.body.appendChild(a);a.select();document.execCommand("copy");a.remove();toast("Enlace copiado")}catch(_){toast("No se pudo copiar")}}}
+function spark(a,w,h){const m=Math.max(1,...a),p=a.map((v,i)=>`${(i*w/13).toFixed(1)},${(h-2-v/m*(h-4)).toFixed(1)}`).join(" ");return`<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true"><polyline points="${p}" fill="none" stroke="url(#g)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`}
+
+/* ---- auth ---- */
+let mode="in";
+function setMode(m){mode=m;$("#t-in").setAttribute("aria-selected",m=="in");$("#t-up").setAttribute("aria-selected",m=="up");$("#fn").hidden=m=="in";$("#sb").textContent=m=="in"?"Entrar":"Crear cuenta";$("#pw").autocomplete=m=="in"?"current-password":"new-password";$("#er").textContent=""}
+$("#t-in").onclick=()=>setMode("in");$("#t-up").onclick=()=>setMode("up");
+$("#af").onsubmit=e=>{e.preventDefault();const em=$("#em").value.trim().toLowerCase(),pw=$("#pw").value;
+  if(!/^\S+@\S+\.\S+$/.test(em))return $("#er").textContent="Escribí un correo válido.";
+  if(pw.length<6)return $("#er").textContent="La contraseña necesita al menos 6 caracteres.";
+  const name=$("#nm").value.trim()||em.split("@")[0];login({email:em,name})};
+function login(u){user=u;st.set("rdx:u",JSON.stringify(u));links=api.load(u.email);$("#auth").hidden=true;$("#app").hidden=false;$("#who").textContent=u.email;render()}
+/* Google: en la versión real, acá se abre Google Identity Services, se recibe el ID token
+   y se envía al backend (POST /auth/google) que lo verifica y devuelve la sesión. */
+$("#gg").onclick=()=>login({email:"cuenta.google@gmail.com",name:"Cuenta de Google"});
+$("#lo").onclick=()=>{st.del("rdx:u");user=null;closeDr();$("#app").hidden=true;$("#auth").hidden=false;$("#pw").value="";setMode("in")};
+$("#th").onclick=()=>{const d=document.documentElement,dark=d.dataset.theme?d.dataset.theme=="dark":matchMedia("(prefers-color-scheme:dark)").matches;d.dataset.theme=dark?"light":"dark";st.set("rdx:t",d.dataset.theme)};
+
+/* ---- crear ---- */
+$("#ma").oninput=()=>$("#pv").textContent=$("#ma").value.trim()||"tu-alias";
+$("#tg").onclick=()=>{const o=$("#op"),s=o.hidden;o.hidden=!s;$("#tg").setAttribute("aria-expanded",s);$("#tg").textContent=s?"Ocultar opciones":"Mostrar opciones"};
+$("#mf").onsubmit=e=>{e.preventDefault();const er=$("#me2");er.textContent="";$("#rs").hidden=true;
+  let url=$("#mu").value.trim();if(url&&!/^https?:\/\//i.test(url))url="https://"+url;
+  try{if(!url||!new URL(url).hostname.includes("."))throw 0}catch(_){return er.textContent="Pegá una URL válida, por ejemplo https://tu-sitio.com."}
+  let code=$("#ma").value.trim();
+  if(code){if(!/^[\w-]{3,24}$/.test(code))return er.textContent="El alias usa 3 a 24 letras, números, guiones o guion bajo.";if(links.some(l=>l.code.toLowerCase()==code.toLowerCase()))return er.textContent="Ese alias ya existe. Probá con otro."}
+  else{const ch="abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";do{code=Array.from({length:6},()=>ch[Math.random()*ch.length|0]).join("")}while(links.some(l=>l.code==code))}
+  const d=+$("#me").value;
+  links.unshift({code,url,created:Date.now(),exp:d?Date.now()+d*DAY:null,paused:false,tag:$("#mt").value.trim().slice(0,20),max:+$("#mx").value||0,fb:"",daily:Array(14).fill(0),last:null,ref:[0,0,0,0],dev:[0,0,0]});
+  api.save();$("#rc").textContent=`${HOST}/${code}`;$("#rb").onclick=()=>copy(code);$("#rs").hidden=false;$("#mu").value="";$("#ma").value=$("#mt").value=$("#mx").value="";$("#pv").textContent="tu-alias";filter="all";render();toast("Enlace creado")};
+
+/* ---- lista ---- */
+function render(){
+  const act=links.filter(l=>status(l)=="active").length,tot=Array(14).fill(0);links.forEach(l=>l.daily.forEach((v,i)=>tot[i]+=v));
+  $("#n1").textContent=links.length;$("#n2").textContent=links.reduce((a,l)=>a+total(l),0).toLocaleString("es");$("#n3").textContent=act;$("#sp").innerHTML=spark(tot,200,44);
+  document.querySelectorAll("#sg button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.f==filter));
+  const q=$("#q").value.trim().toLowerCase(),v=links.filter(l=>(filter=="all"||status(l)==filter)&&(!q||l.code.toLowerCase().includes(q)||l.url.toLowerCase().includes(q)||(l.tag||"").toLowerCase().includes(q)));
+  $("#ls").innerHTML=!links.length?`<div class="empty">Todavía no hay enlaces. Pegá una URL arriba para crear el primero.</div>`:!v.length?`<div class="empty">Ningún enlace coincide con la búsqueda.</div>`:v.map(l=>{const s=status(l);
+    return`<article class="card row" data-c="${esc(l.code)}"><div style="min-width:0;display:flex;gap:13px"><span class="tile s-${s}">${ic("arrow")}</span><div style="min-width:0"><div class="top"><a class="lk" href="${esc(l.url)}" target="_blank" rel="noopener" data-act="go"><i>/</i><b>${esc(l.code)}</b></a><span class="badge s-${s}">${SL[s]}</span>${l.tag?`<button class="chip" data-act="tag">${esc(l.tag)}</button>`:""}</div><p class="dest" title="${esc(l.url)}">${esc(l.url)}</p><div class="meta"><span>Creado ${ago(l.created).replace("hace ","hace ")}</span>${l.exp?`<span>${left(l.exp)}</span>`:""}<span>Último click: ${ago(l.last)}</span>${l.max?`<span>Límite ${l.max}</span>`:""}</div></div></div><div class="clk"><strong>${total(l).toLocaleString("es")}</strong><span>clicks</span>${spark(l.daily,110,26)}</div><div class="acts"><button class="ib" data-act="copy" aria-label="Copiar enlace">${ic("copy")}</button><a class="ib" href="${esc(l.url)}" target="_blank" rel="noopener" data-act="go" aria-label="Probar enlace">${ic("open")}</a><button class="ib" data-act="stats" aria-label="Ver estadísticas">${ic("stats")}</button></div></article>`}).join("");
+  if(open)drawer()}
+$("#q").oninput=render;
+$("#csv").onclick=()=>dl("redixer-enlaces.csv",["codigo,destino,etiqueta,estado,clicks",...links.map(l=>[l.code,l.url,l.tag||"",SL[status(l)],total(l)].map(v=>`"${String(v).replace(/"/g,'""')}"`).join(","))].join("\n"),"text/csv");
+$("#sg").onclick=e=>{const b=e.target.closest("button");if(b){filter=b.dataset.f;render()}};
+$("#ls").onclick=e=>{const a=e.target.closest("[data-act]");if(!a)return;const c=a.closest("[data-c]").dataset.c,l=links.find(x=>x.code==c);
+  if(a.dataset.act=="tag"){$("#q").value=l.tag;render();return}if(a.dataset.act=="copy")copy(c);else if(a.dataset.act=="stats"){open=c;drawer();$("#dr").hidden=$("#veil").hidden=false;$("#dr .ib").focus()}
+  else if(a.dataset.act=="go"&&status(l)=="active"){hit(l);api.save();setTimeout(render,50)}};
+function hit(l){l.daily[13]++;l.last=Date.now();l.ref[Math.random()*4|0]++;l.dev[Math.random()*3|0]++}
+
+/* ---- estadísticas y opciones ---- */
+function drawer(){const l=links.find(x=>x.code==open);if(!l)return closeDr();const t=total(l),m=Math.max(1,...l.daily),s=status(l);
+  const bars=l.daily.map((v,i)=>{const h=v/m*92;return`<rect x="${i*24+2}" y="${104-h}" width="20" height="${Math.max(h,v?2:0)}" rx="4"><title>${v} clicks</title></rect>`}).join("");
+  const lst=(n,a)=>n.map((x,i)=>`<div class="br"><span>${x}</span><span style="background:var(--sf2);border-radius:4px;display:block"><i style="width:${t?a[i]/t*100:0}%"></i></span><em>${a[i]}</em></div>`).join("");
+  $("#dr").innerHTML=`<div class="dh"><div><h3>${HOST.split(".")[0]}/${esc(l.code)}</h3><p class="dest" style="max-width:32ch" title="${esc(l.url)}">${esc(l.url)}</p></div><button class="ib" data-d="close" aria-label="Cerrar">${ic("x")}</button></div>
+  <span class="badge s-${s}">${SL[s]}</span>
+  <div class="big"><b>${t.toLocaleString("es")}</b><span style="color:var(--mu)">clicks. Último: ${ago(l.last)}</span></div>
+  <div class="sec"><h4>Clicks por día (últimos 14 días)</h4><svg class="chart" viewBox="0 0 336 124" width="100%" role="img" aria-label="Clicks por día">${bars}<text x="2" y="120">hace 13 d</text><text x="334" y="120" text-anchor="end">hoy</text></svg></div>
+  <div class="sec"><h4>Origen</h4>${lst(REF,l.ref)}</div><div class="sec"><h4>Dispositivos</h4>${lst(DEV,l.dev)}</div>
+  <div class="sec"><h4>Código QR</h4><div style="display:flex;gap:14px;align-items:center"><div id="qr" style="width:112px;height:112px;background:#fff;padding:6px;border-radius:10px"></div><button class="btn sm" data-d="qr">Descargar QR</button></div></div>
+  <div class="sec"><h4>Opciones</h4><div class="ol">
+   <div><label for="de">Destino</label><div style="display:flex;gap:8px"><input id="de" value="${esc(l.url)}"><button class="btn" data-d="url">Guardar</button></div></div>
+   <div><label for="dx">Vencimiento</label><select id="dx"><option value="keep">${l.exp?left(l.exp):"Sin vencimiento"} (sin cambios)</option><option value="0">Quitar vencimiento</option><option value="1">En 1 día</option><option value="7">En 7 días</option><option value="30">En 30 días</option></select></div>
+   <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><div><label for="dt">Etiqueta</label><input id="dt" maxlength="20" value="${esc(l.tag||"")}"></div><div><label for="dm">Límite de clicks</label><input id="dm" type="number" min="0" placeholder="Sin límite" value="${l.max||""}"></div></div>
+   <div><label for="df">Si está pausado o expirado, ir a</label><input id="df" placeholder="https://..." value="${esc(l.fb||"")}"></div>
+   <button class="btn" data-d="meta" style="justify-self:start">Guardar cambios</button>
+   <div><label>Parámetros UTM</label><div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px"><input id="us" placeholder="source" aria-label="utm_source"><input id="um" placeholder="medium" aria-label="utm_medium"><input id="uc" placeholder="campaign" aria-label="utm_campaign"></div></div>
+   <button class="btn" data-d="utm" style="justify-self:start">Agregar UTM al destino</button>
+   <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-d="copy">${ic("copy")}Copiar</button><button class="btn" data-d="dup">Duplicar</button><a class="btn" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(`https://${HOST}/${l.code}`)}">WhatsApp</a><button class="btn" data-d="pause">${l.paused?"Activar":"Pausar"}</button><button class="btn dng" data-d="del">Eliminar</button></div>
+   <p class="err" id="de2" style="margin:0;min-height:0"></p></div></div>`;qrDraw(l)}
+function qrDraw(l){try{const q=qrcode(0,"M");q.addData(`https://${HOST}/${l.code}`);q.make();$("#qr").innerHTML=q.createSvgTag({cellSize:4,margin:0,scalable:true})}catch(e){$("#qr").textContent="QR no disponible"}}
+function dl(n,t,m){try{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([t],{type:m}));a.download=n;a.click()}catch(e){toast("No se pudo descargar")}}
+function closeDr(){open=null;$("#dr").hidden=$("#veil").hidden=true}
+$("#veil").onclick=closeDr;document.addEventListener("keydown",e=>{if(e.key=="Escape"&&open)closeDr()});
+$("#dr").onchange=e=>{if(e.target.id!="dx"||e.target.value=="keep")return;const l=links.find(x=>x.code==open),d=+e.target.value;l.exp=d?Date.now()+d*DAY:null;api.save();render();toast("Vencimiento actualizado")};
+$("#dr").onclick=e=>{const b=e.target.closest("[data-d]");if(!b)return;const l=links.find(x=>x.code==open),k=b.dataset.d;
+  if(k=="close")closeDr();else if(k=="copy")copy(l.code);
+  else if(k=="pause"){l.paused=!l.paused;api.save();render();toast(l.paused?"Enlace pausado":"Enlace activado")}
+  else if(k=="url"){let u=$("#de").value.trim();if(!/^https?:\/\//i.test(u))u="https://"+u;try{new URL(u)}catch(_){return $("#de2").textContent="Pegá una URL válida."}l.url=u;api.save();render();toast("Destino guardado")}
+  else if(k=="meta"){l.tag=$("#dt").value.trim().slice(0,20);l.max=+$("#dm").value||0;let f=$("#df").value.trim();if(f&&!/^https?:\/\//i.test(f))f="https://"+f;l.fb=f;api.save();render();toast("Cambios guardados")}
+  else if(k=="utm"){try{const u=new URL(l.url);[["us","utm_source"],["um","utm_medium"],["uc","utm_campaign"]].forEach(([i,p])=>{const v=$("#"+i).value.trim();if(v)u.searchParams.set(p,v)});l.url=u.href;api.save();render();toast("UTM agregado al destino")}catch(_){$("#de2").textContent="El destino no es una URL válida."}}
+  else if(k=="dup"){const ch="abcdefghjkmnpqrstuvwxyz23456789";let c;do{c=Array.from({length:6},()=>ch[Math.random()*ch.length|0]).join("")}while(links.some(x=>x.code==c));links.unshift({...l,code:c,created:Date.now(),daily:Array(14).fill(0),last:null,ref:[0,0,0,0],dev:[0,0,0]});open=c;api.save();render();toast("Enlace duplicado")}
+  else if(k=="qr"){const q=qrcode(0,"M");q.addData(`https://${HOST}/${l.code}`);q.make();dl(`qr-${l.code}.svg`,q.createSvgTag({cellSize:10,margin:2}),"image/svg+xml")}
+  else if(k=="del"){if(b.dataset.s!="1"){b.dataset.s="1";b.textContent="Confirmar eliminación";return}links=links.filter(x=>x!=l);api.save();closeDr();render();toast("Enlace eliminado")}};
+
+/* ---- inicio ---- */
+(()=>{const t=st.get("rdx:t");if(t)document.documentElement.dataset.theme=t;let u=null;try{u=JSON.parse(st.get("rdx:u"))}catch(e){}u&&u.email?login(u):$("#auth").hidden=false})();
+</script>
 </body>
 </html>
