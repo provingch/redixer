@@ -1,12 +1,14 @@
 #![allow(dead_code)]
 
 use std::net::SocketAddr;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode, header};
 use http_body_util::BodyExt;
+use metrics_exporter_prometheus::{PrometheusBuilder, PrometheusHandle};
 use redixer_api::auth::SESSION_COOKIE;
 use redixer_api::{build_router, connect_redis};
 use redixer_core::Config;
@@ -149,7 +151,7 @@ impl TestApp {
             google_redirect_url: String::new(),
         };
 
-        let router = build_router(pool.clone(), config, redis.clone(), None);
+        let router = build_router(pool.clone(), config, redis.clone(), Some(metrics_handle()));
 
         // Management endpoints require a session. Create one directly so each
         // test does not spend rate-limit tokens or argon2 time on login.
@@ -303,6 +305,20 @@ impl TestApp {
             body: body.to_vec(),
         }
     }
+}
+
+/// The Prometheus recorder is process-global, so tests install it once and
+/// share the handle. The metrics test asserts that the endpoint renders; other
+/// tests simply carry the handle without scraping it.
+fn metrics_handle() -> PrometheusHandle {
+    static HANDLE: OnceLock<PrometheusHandle> = OnceLock::new();
+    HANDLE
+        .get_or_init(|| {
+            PrometheusBuilder::new()
+                .install_recorder()
+                .expect("failed to install test Prometheus recorder")
+        })
+        .clone()
 }
 
 async fn start_redis() -> (String, Option<ContainerAsync<Redis>>) {
