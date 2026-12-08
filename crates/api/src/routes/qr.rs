@@ -10,13 +10,14 @@
 //!   GET /api/links/{code}/qr
 //!   Response: text/svg+xml with a `<svg>` element containing the QR code.
 //!
-//! QR code size is fixed at 257x257 modules (version 40, the largest standard),
-//! which comfortably encodes a typical short-link URL.
+//! The QR version is chosen automatically from the shortest version that fits
+//! the encoded URL.
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use qrencode::QrCode;
+use qrencode::render::svg;
 use serde::Serialize;
 use thiserror::Error;
 
@@ -73,14 +74,15 @@ async fn resolve_link(
 
 /// Generates an SVG QR code for the given data using the `qrencode` crate.
 fn generate_qr_svg(data: &str) -> Result<String, QrError> {
-    // Build the QR code at 257x257 (version 40, the largest standard).
     let qr_code = QrCode::new(data).map_err(|_| QrError::CodeGeneration)?;
 
-    // Render as SVG using the crate's built-in rendering.
+    // `render` is generic over the pixel type. Without the `svg::Color` type
+    // argument it falls back to the plain-string renderer, which returns ASCII
+    // art instead of SVG markup.
     let svg = qr_code
-        .render()
-        .dark_color("#000000")
-        .light_color(" ")
+        .render::<svg::Color>()
+        .dark_color(svg::Color("#000000"))
+        .light_color(svg::Color("#ffffff"))
         .build();
 
     Ok(svg)
@@ -116,13 +118,18 @@ mod tests {
     #[test]
     fn test_generate_qr_code_with_short_url() {
         let svg = generate_qr_svg("https://example.com").unwrap();
-        assert!(svg.starts_with("<svg"));
+        // The renderer prepends an XML declaration, so check for the root
+        // element rather than the first bytes.
+        assert!(svg.contains("<svg"));
+        assert!(svg.contains("xmlns=\"http://www.w3.org/2000/svg\""));
+        assert!(svg.contains("</svg>"));
     }
 
     #[test]
     fn test_generate_qr_code_with_longer_url() {
         let svg =
             generate_qr_svg("https://example.com/very/long/path/that/tests/handling").unwrap();
-        assert!(svg.starts_with("<svg"));
+        assert!(svg.contains("<svg"));
+        assert!(svg.contains("</svg>"));
     }
 }
