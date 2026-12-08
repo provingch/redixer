@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Redixer: QR con estadísticas</title>
+<meta name="claude:search" content="Herramienta para crear códigos QR en 20 segundos y medir quién los escanea. Vista previa en vivo, QR estáticos sin cuenta (enlace, WhatsApp, Wi-Fi, contacto, texto) y dinámicos con login. Biblioteca Mis QR y estadísticas con gráfico, mapa de calor por día y hora, dispositivos y ciudades. Parecido a QR Code Generator o Bitly. Oscuro y claro.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
+<style>
+:root{--bg:#F5F6F8;--sf:#fff;--sf2:#EEF0F3;--ln:#E0E4EA;--tx:#161B22;--mu:#5B6573;--ac:#E8452C;--g:linear-gradient(135deg,#FF4D4D,#FF9A3C);--ok:#1A7F37;--wa:#9A6700;--er:#CF222E;--sans:Inter,"Segoe UI",Helvetica,Arial,sans-serif;--mono:"JetBrains Mono",Menlo,Consolas,monospace;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0D1117;--sf:#161B22;--sf2:#1D242E;--ln:#2A3340;--tx:#F0F6FC;--mu:#8B96A5;--ac:#FF6B3D;--ok:#3FB950;--wa:#D29922;--er:#F85149;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0D1117;--sf:#161B22;--sf2:#1D242E;--ln:#2A3340;--tx:#F0F6FC;--mu:#8B96A5;--ac:#FF6B3D;--ok:#3FB950;--wa:#D29922;--er:#F85149;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*,*::before,*::after{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:400 15px/1.5 var(--sans);padding-bottom:76px}
+[hidden]{display:none!important}
+button,input,select{font:inherit;color:inherit}button{cursor:pointer}
+:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+h2{margin:0;font-size:26px;font-weight:800;letter-spacing:-.03em;line-height:1.15}
+h3{margin:0;font-size:14px;font-weight:700}
+.mu,.hint,small{color:var(--mu)}.hint{font-size:13px;margin:6px 0 0}small{display:block;font-size:13px;font-weight:400}
+code{font-family:var(--mono);font-size:13px}
+.bar{display:flex;align-items:center;gap:8px;padding:0 16px;height:56px;border-bottom:1px solid var(--ln);background:var(--sf);position:sticky;top:env(safe-area-inset-top,0px);z-index:8}
+.bar::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px;background:var(--g)}
+.lg{display:flex;align-items:center;gap:8px;font-weight:800;font-size:19px;letter-spacing:-.04em;margin-right:auto}.lg b{color:var(--ac)}
+.nv{border:0;background:none;padding:8px 12px;border-radius:9px;font-weight:600;color:var(--mu)}.nv.on{color:var(--tx);background:var(--sf2)}
+.dn{display:none}
+.btn{border:1px solid var(--ln);background:var(--sf);border-radius:10px;padding:9px 14px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:7px;text-decoration:none}.btn:hover{background:var(--sf2)}
+.btn.pri{background:var(--g);border:0;color:#1A0B05;padding:12px 18px}.btn.sm{padding:6px 11px;font-size:13px}.btn.dng{color:var(--er)}
+.ib{width:36px;height:36px;border-radius:9px;border:0;background:none;color:var(--mu);display:grid;place-items:center}.ib:hover{background:var(--sf2)}
+input,select{width:100%;background:var(--bg);border:1px solid var(--ln);border-radius:10px;padding:11px 13px}
+input[type=color]{padding:3px;height:42px;cursor:pointer}input[type=checkbox]{width:auto;accent-color:var(--ac)}
+label{display:block;font-size:13px;font-weight:600;margin-bottom:6px}
+main{max-width:1040px;margin:0 auto;padding:22px 16px}
+.cr{display:grid;gap:22px}
+.fm h2{margin-bottom:18px}
+.fm h3{display:flex;align-items:center;gap:9px;margin:22px 0 10px}
+h3 b{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--g);color:#1A0B05;font-size:12px}
+.types{display:flex;flex-wrap:wrap;gap:8px}
+.tp{border:1px solid var(--ln);background:var(--sf);border-radius:99px;padding:8px 15px;font-weight:600}.tp[aria-pressed=true]{background:var(--tx);color:var(--bg);border-color:var(--tx)}
+.f{margin-bottom:12px}.g2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.sw{display:flex;gap:11px;align-items:flex-start;padding:13px 14px;border:1px solid var(--ln);border-radius:12px;background:var(--sf);margin:6px 0 0;cursor:pointer}.sw b{font-size:14px}.sw input{margin-top:4px}
+.sw:has(input:disabled){opacity:.55;cursor:not-allowed}
+.pv{order:-1;position:sticky;top:calc(56px + env(safe-area-inset-top,0px));z-index:4;display:grid;grid-template-columns:128px 1fr;gap:14px;padding:12px;background:var(--sf);border:1px solid var(--ln);border-radius:16px;box-shadow:0 8px 24px rgba(0,0,0,.18)}
+#qr,.th{aspect-ratio:1;border-radius:10px;overflow:hidden;background:#fff}
+#qr svg,.th svg{width:100%;height:100%;display:block;animation:fi .18s}
+@keyframes fi{from{opacity:.4}}
+.pr{display:flex;flex-direction:column;gap:8px;min-width:0}.pr h3{margin:2px 0 0}
+.bt{display:flex;gap:8px;flex-wrap:wrap}
+.ck{font-size:13px;font-weight:600;padding:8px 10px;border-radius:9px;background:var(--sf2);color:var(--mu)}.ck.ok{color:var(--ok)}.ck.w{color:var(--wa)}
+.card{background:var(--sf);border:1px solid var(--ln);border-radius:16px;padding:18px}
+.lh{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:16px}.lh h2{margin-right:auto}.lh input{max-width:260px}
+.seg{display:flex;background:var(--sf);border:1px solid var(--ln);border-radius:10px;padding:3px;overflow:auto}.seg button{border:0;background:none;padding:6px 11px;border-radius:7px;font-size:13px;font-weight:600;color:var(--mu);white-space:nowrap}.seg button[aria-pressed=true]{background:var(--sf2);color:var(--tx)}
+#gr{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px}
+.qc{text-align:left;background:var(--sf);border:1px solid var(--ln);border-radius:16px;padding:12px;display:grid;gap:6px}.qc:hover{border-color:var(--ac)}
+.qc .th{margin-bottom:4px}.qc b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mt{display:flex;justify-content:space-between;gap:8px;font-size:13px;color:var(--mu);align-items:center}
+.badge{font-size:12px;font-weight:600;padding:1px 9px;border-radius:99px;border:1px solid currentColor;color:var(--ok)}.badge.p{color:var(--wa)}.badge.s{color:var(--mu)}
+.chip{font-size:12px;font-weight:600;padding:1px 9px;border-radius:99px;background:var(--sf2);color:var(--mu);justify-self:start}
+.empty{text-align:center;padding:44px 20px;border:1.5px dashed var(--ln);border-radius:16px;display:grid;gap:10px;justify-items:center;margin-top:16px}.empty p{margin:0;color:var(--mu);max-width:36ch}
+.dh{display:grid;gap:18px;margin:14px 0}.dh .th{width:min(100%,190px)}.dh h2{margin-bottom:2px}.dh .bt{margin-top:12px}.row2{display:flex;gap:8px}
+.mx{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:14px 0}
+.mx div{background:var(--sf);border:1px solid var(--ln);border-radius:14px;padding:14px}.mx b{display:block;font-size:30px;letter-spacing:-.03em;line-height:1.1;font-variant-numeric:tabular-nums}.mx span{font-size:13px;color:var(--mu)}
+.up{color:var(--ok)}.down{color:var(--er)}
+.hd{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap}
+.hm{display:grid;grid-template-columns:16px repeat(24,1fr);gap:3px;align-items:center}.hm i{aspect-ratio:1;border-radius:3px;background:var(--ac)}.hl{font-size:11px;color:var(--mu)}
+.hx{display:flex;justify-content:space-between;font-size:11px;color:var(--mu);margin:6px 0 0 19px}
+.cs{display:grid;gap:12px;margin-top:14px}
+.br{display:grid;grid-template-columns:minmax(0,1fr) 1.2fr 34px;gap:8px;align-items:center;font-size:13.5px;margin-top:9px}.br span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.br span:nth-child(2){background:var(--sf2);border-radius:4px;height:8px}.br i{display:block;height:8px;border-radius:4px;background:var(--g)}.br em{font-style:normal;color:var(--mu);text-align:right}
+.tabs{position:fixed;left:0;right:0;bottom:0;display:grid;grid-template-columns:1fr 1fr;background:var(--sf);border-top:1px solid var(--ln);padding-bottom:env(safe-area-inset-bottom,0px);z-index:8}.tabs .nv{border-radius:0;padding:15px}
+dialog{border:1px solid var(--ln);border-radius:16px;background:var(--sf);color:var(--tx);padding:24px;width:min(400px,calc(100% - 32px))}dialog::backdrop{background:rgba(0,0,0,.6)}
+.gb{width:100%;background:#fff;color:#1F1F1F;border-color:#DADCE0}.or{display:flex;align-items:center;gap:12px;color:var(--mu);font-size:13px;margin:16px 0}.or::before,.or::after{content:"";flex:1;height:1px;background:var(--ln)}
+.err{color:var(--er);font-size:13px;min-height:20px;margin:0 0 8px}
+#toast{position:fixed;left:50%;bottom:calc(86px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--tx);color:var(--bg);padding:10px 16px;border-radius:10px;font-weight:600;font-size:14px;z-index:40}
+@media (min-width:700px){.mx{grid-template-columns:repeat(4,1fr)}.cs{grid-template-columns:repeat(3,1fr)}.dh{grid-template-columns:200px 1fr}}
+@media (min-width:900px){body{padding-bottom:0}.tabs{display:none}.dn{display:inline-block}.cr{grid-template-columns:1fr 380px}.pv{order:0;top:80px;align-self:start;grid-template-columns:1fr;padding:18px}#toast{bottom:24px}main{padding:32px 24px}}
+@media (prefers-reduced-motion:reduce){#qr svg,.th svg{animation:none}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FF4D4D"/><stop offset="1" stop-color="#FF9A3C"/></linearGradient></defs></svg>
+<header class="bar">
+  <span class="lg"><svg width="28" height="28" viewBox="0 0 128 128" aria-hidden="true"><rect width="128" height="128" rx="28" fill="url(#g)"/><g fill="none" stroke="#fff" stroke-width="11" stroke-linecap="round" stroke-linejoin="round" transform="translate(-6 4)"><path d="M44 40V92"/><path d="M44 66C44 50 56 40 74 40H90"/><path d="M80 26L94 40L80 54"/></g></svg>redi<b>x</b>er</span>
+  <button class="nv dn" data-go="crear">Crear QR</button><button class="nv dn" data-go="lista">Mis QR</button>
+  <button class="ib" id="th" aria-label="Cambiar tema"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></svg></button>
+  <button class="btn sm" id="ub" data-a="auth">Entrar</button>
+</header>
+<main id="v"></main>
+<nav class="tabs"><button class="nv" data-go="crear">Crear QR</button><button class="nv" data-go="lista">Mis QR</button></nav>
+<dialog id="lg" aria-label="Entrar">
+  <h3 style="font-size:20px;margin-bottom:4px">Entrá para guardar y medir</h3>
+  <p class="hint" style="margin:0 0 16px">Los QR dinámicos y las estadísticas necesitan cuenta. Los estáticos no.</p>
+  <button type="button" class="btn gb" id="gg"><svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>Continuar con Google</button>
+  <div class="or">o con correo</div>
+  <form id="lf" novalidate>
+    <div class="f"><label for="em">Correo</label><input id="em" type="email" autocomplete="email" placeholder="vos@correo.com"></div>
+    <div class="f"><label for="pw">Contraseña</label><input id="pw" type="password" autocomplete="current-password" placeholder="Mínimo 6 caracteres"></div>
+    <p class="err" id="le" role="alert"></p>
+    <div class="bt"><button class="btn pri" style="flex:1">Entrar o crear cuenta</button><button type="button" class="btn" id="lc">Cancelar</button></div>
+  </form>
+  <p class="hint">Versión de prueba: todo se guarda solo en este navegador.</p>
+</dialog>
+<div id="toast" role="status" hidden></div>
+<script>
+const HOST="redixer.zapto.org",$=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],DAY=864e5;
+const mem={},st={get(k){try{return localStorage.getItem(k)}catch(e){return mem[k]??null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){mem[k]=v}},del(k){try{localStorage.removeItem(k)}catch(e){delete mem[k]}}};
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const CH="abcdefghjkmnpqrstuvwxyz23456789",gen=()=>Array.from({length:6},()=>CH[Math.random()*CH.length|0]).join("");
+const TY=[["url","Enlace"],["wa","WhatsApp"],["wifi","Wi-Fi"],["vcard","Contacto"],["text","Texto"]];
+const FLD={url:[["url","URL de destino","https://tu-sitio.com"]],wa:[["phone","Número con código de país","595981123456","tel"],["msg","Mensaje (opcional)","Hola, quiero hacer un pedido"]],wifi:[["ssid","Nombre de la red"],["pass","Contraseña"]],vcard:[["name","Nombre completo"],["tel","Teléfono","","tel"]],text:[["text","Texto"]]};
+const DEV=["Android","iPhone","Escritorio"],CTY=["Asunción, PY","Ciudad del Este, PY","Buenos Aires, AR","Foz do Iguaçu, BR"],REF=["Cámara del celular","Google Lens","WhatsApp","Otras apps"];
+let user=null,qrs=[],view="crear",cur=null,range=30,after=null,q="",flt="all",lastN=0;
+let f={type:"url",v:{},dyn:false,fg:"#0D1117",bg:"#FFFFFF",shape:"rounded",logo:true,name:"",tag:"",code:gen()};
+
+/* ---- QR ---- */
+const norm=u=>/^https?:\/\//i.test(u)?u:(u?"https://"+u:"");
+const canDyn=()=>f.type=="url"||f.type=="wa";
+function payload(){const v=f.v,g=k=>(v[k]||"").trim();switch(f.type){case"url":return norm(g("url"));case"wa":return g("phone")?`https://wa.me/${g("phone").replace(/\D/g,"")}${g("msg")?"?text="+encodeURIComponent(g("msg")):""}`:"";case"wifi":return g("ssid")?`WIFI:T:WPA;S:${g("ssid")};P:${g("pass")};;`:"";case"vcard":return g("name")?`BEGIN:VCARD\nVERSION:3.0\nFN:${g("name")}\nTEL:${g("tel")}\nEND:VCARD`:"";default:return g("text")}}
+const curText=()=>f.dyn&&canDyn()?`https://${HOST}/${f.code}`:payload();
+function qrSvg(t,o,px){let m=qrcode(0,o.logo?"H":"M");try{m.addData(String.fromCharCode(...new TextEncoder().encode(t||"https://"+HOST)));m.make()}catch(e){m=qrcode(0,"L");m.addData("https://"+HOST);m.make();lastN=-1}
+ const n=m.getModuleCount();if(lastN>=0)lastN=n;const u=100/(n+8),L=o.logo?20:0,a=50-L/2,b=50+L/2;let d="";
+ for(let r=0;r<n;r++)for(let c=0;c<n;c++){if(!m.isDark(r,c))continue;const x=(c+4)*u,y=(r+4)*u;if(L&&x+u>a-1&&x<b+1&&y+u>a-1&&y<b+1)continue;const fd=(r<7&&c<7)||(r<7&&c>=n-7)||(r>=n-7&&c<7);
+  d+=o.shape=="dots"&&!fd?`<circle cx="${x+u/2}" cy="${y+u/2}" r="${u*.46}"/>`:o.shape=="rounded"&&!fd?`<rect x="${x}" y="${y}" width="${u}" height="${u}" rx="${u*.32}"/>`:`<rect x="${x}" y="${y}" width="${u+.02}" height="${u+.02}"/>`}
+ const lg=L?`<defs><linearGradient id="qg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FF4D4D"/><stop offset="1" stop-color="#FF9A3C"/></linearGradient></defs><rect x="${a}" y="${a}" width="${L}" height="${L}" rx="5" fill="url(#qg)"/><g transform="translate(${a} ${a}) scale(${L/128})" fill="none" stroke="#fff" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"><g transform="translate(-6 4)"><path d="M44 40V92"/><path d="M44 66C44 50 56 40 74 40H90"/><path d="M80 26L94 40L80 54"/></g></g>`:"";
+ return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"${px?` width="${px}" height="${px}"`:""}><rect width="100" height="100" fill="${o.bg}"/><g fill="${o.fg}">${d}</g>${lg}</svg>`}
+const lum=h=>{const c=[1,3,5].map(i=>parseInt(h.substr(i,2),16)/255).map(x=>x<=.03928?x/12.92:((x+.055)/1.055)**2.4);return .2126*c[0]+.7152*c[1]+.0722*c[2]};
+const cr=(a,b)=>{const x=lum(a),y=lum(b);return(Math.max(x,y)+.05)/(Math.min(x,y)+.05)};
+function pv(){const t=curText();lastN=0;$("#qr").innerHTML=qrSvg(t,f);let m="";
+ if(!t.trim())m="Completá el contenido para generar tu QR.";else if(lastN<0)m="Demasiado contenido: no entra en un QR. Acortalo.";else if(lum(f.fg)>=lum(f.bg))m="El QR tiene que ser más oscuro que el fondo.";else if(cr(f.fg,f.bg)<4)m="Poco contraste: oscurecé el QR o aclará el fondo.";else if(lastN>49)m="Mucho contenido: el QR queda denso. Acortalo o usá uno dinámico.";
+ const c=$("#chk");c.className=m?"ck w":"ck ok";c.textContent=m?"⚠ "+m:"✔ Escaneable: buen contraste y tamaño"}
+
+/* ---- datos (reemplazar por la API) ---- */
+function rnd(s){let x=0;for(const c of s)x=(x*31+c.charCodeAt(0))>>>0;return()=>(x=(x*1664525+1013904223)>>>0)/4294967296}
+const zero=()=>({daily:Array(90).fill(0),heat:Array.from({length:7},()=>Array(24).fill(0)),dev:[0,0,0],cty:[0,0,0,0],ref:[0,0,0,0],last:null});
+function mkStats(code,b){const r=rnd(code),daily=Array.from({length:90},(_,i)=>Math.round(b*(.4+r()*1.1)*(.5+i/89))),heat=Array.from({length:7},(_,d)=>Array.from({length:24},(_,h)=>Math.round(b*r()*(h>=11&&h<=14?3:h>=18&&h<=21?2.4:h<7?.1:.8)*(d>=4?1.5:1)))),t=daily.reduce((a,x)=>a+x,0);
+ const sp=w=>{let s=0;return w.map((x,i)=>{if(i<w.length-1){const v=Math.round(t*x);s+=v;return v}return t-s})};return{daily,heat,dev:sp([.58,.3,.12]),cty:sp([.7,.12,.1,.08]),ref:sp([.55,.25,.12,.08]),last:Date.now()-r()*36e5*30}}
+function seed(){const o={fg:"#0D1117",bg:"#FFFFFF",shape:"rounded",logo:true},n=(code,name,tag,type,data,dyn,b,x={})=>({code,name,tag,type,data,dyn,paused:!!x.p,created:Date.now()-(x.a||10)*DAY,opt:o,s:dyn?mkStats(code,b):zero()});
+ return[n("menu7","Menú del local","Local","url","https://pipirisnice.example/menu",true,9,{a:22}),n("pedidos","WhatsApp pedidos","Local","wa","https://wa.me/595981000000?text=Hola",true,5,{a:14}),n("mesas","Wi-Fi mesas","Local","wifi","WIFI:T:WPA;S:Local-Clientes;P:bienvenidos;;",false,0),n("flyer","Flyer promo diciembre","Campaña","url","https://mitienda.com.py/promo",true,3,{p:true,a:6})]}
+const persist=()=>user&&st.set("rdx:q:"+user.email,JSON.stringify(qrs));
+const sum=a=>a.reduce((x,y)=>x+y,0),tot=x=>sum(x.s.daily);
+function ago(t){if(!t)return"Sin escaneos";const m=(Date.now()-t)/6e4;return m<2?"hace un momento":m<60?`hace ${m|0} min`:m<1440?`hace ${m/60|0} h`:`hace ${m/1440|0} d`}
+let tt;function toast(m){const t=$("#toast");t.textContent=m;t.hidden=false;clearTimeout(tt);tt=setTimeout(()=>t.hidden=true,2000)}
+async function copy(s){try{await navigator.clipboard.writeText(s);toast("Copiado")}catch(e){toast("No se pudo copiar")}}
+function dl(n,t,m){try{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([t],{type:m}));a.download=n;a.click()}catch(e){toast("No se pudo descargar")}}
+function png(svg,name){try{const i=new Image();i.onload=()=>{const c=document.createElement("canvas");c.width=c.height=1024;c.getContext("2d").drawImage(i,0,0,1024,1024);c.toBlob(b=>{const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=name;a.click()})};i.src="data:image/svg+xml;charset=utf-8,"+encodeURIComponent(svg)}catch(e){toast("No se pudo descargar")}}
+
+/* ---- sesión ---- */
+function openLogin(cb){after=cb;$("#le").textContent="";$("#lg").showModal()}
+function signIn(em){user={email:em};st.set("rdx:u",em);let r=null;try{r=JSON.parse(st.get("rdx:q:"+em))}catch(e){}qrs=r||seed();$("#lg").close();hdr();const a=after;after=null;a?a():render()}
+function signOut(){st.del("rdx:u");user=null;qrs=[];hdr();go("crear")}
+const hdr=()=>$("#ub").textContent=user?"Salir":"Entrar";
+$("#lf").onsubmit=e=>{e.preventDefault();const em=$("#em").value.trim().toLowerCase();if(!/^\S+@\S+\.\S+$/.test(em)||$("#pw").value.length<6)return $("#le").textContent="Escribí un correo válido y una contraseña de al menos 6 caracteres.";signIn(em)};
+$("#gg").onclick=()=>signIn("cuenta.google@gmail.com");$("#lc").onclick=()=>{after=null;$("#lg").close();render()};
+$("#th").onclick=()=>{const d=document.documentElement,n=d.dataset.theme=="dark"?"light":"dark";d.dataset.theme=n;st.set("rdx:t",n)};
+
+/* ---- vistas ---- */
+function viewCreate(){return `<div class="cr"><section class="fm"><h2>Creá tu QR en 20 segundos</h2>
+<h3><b>1</b>Tipo</h3><div class="types">${TY.map(([k,n])=>`<button class="tp" data-t="${k}" aria-pressed="${f.type==k}">${n}</button>`).join("")}</div>
+<h3><b>2</b>Contenido</h3><div id="fl"></div>
+<label class="sw"><input type="checkbox" id="dyn"><span><b>Dinámico (editable + estadísticas)</b><small id="dsm"></small></span></label>
+<h3><b>3</b>Estilo</h3><div class="g2"><div><label for="fg">Color del QR</label><input type="color" id="fg" value="${f.fg}"></div><div><label for="bg">Fondo</label><input type="color" id="bg" value="${f.bg}"></div><div><label for="sh">Forma</label><select id="sh"><option value="rounded">Redondeada</option><option value="dots">Puntos</option><option value="square">Cuadrada</option></select></div><label class="sw" style="margin:0;align-self:end"><input type="checkbox" id="lg2"><span><b>Logo de Redixer</b></span></label></div>
+</section><aside class="pv" aria-label="Vista previa"><div id="qr"></div><div class="pr"><div class="ck" id="chk" role="status"></div><h3><b>4</b>Descargar</h3><div class="bt"><button class="btn sm" data-a="d1">SVG</button><button class="btn sm" data-a="d2">PNG</button></div><button class="btn pri" data-a="sv">Guardar en mis QR</button></div></aside></div>`}
+function fields(){$("#fl").innerHTML=FLD[f.type].map(([k,l,p,t])=>`<div class="f"><label for="f_${k}">${l}</label><input id="f_${k}" data-k="${k}" type="${t||"text"}" placeholder="${esc(p||"")}" value="${esc(f.v[k]||"")}"></div>`).join("")+`<div class="g2"><div class="f"><label for="nm">Nombre (opcional)</label><input id="nm" value="${esc(f.name)}" placeholder="Menú del local"></div><div class="f"><label for="tg">Etiqueta</label><input id="tg" value="${esc(f.tag)}" maxlength="20" placeholder="Local"></div></div>`;
+ $("#dyn").disabled=!canDyn();if(!canDyn()){f.dyn=false;$("#dyn").checked=false}$("#dsm").textContent=canDyn()?"Podés cambiar el destino después y ver cuántas veces lo escanean.":"Solo disponible para enlaces y WhatsApp."}
+function viewList(){if(!user)return `<div class="empty"><h2>Tus QR viven acá</h2><p>Entrá para guardar tus QR, editarlos y ver quién los escanea.</p><button class="btn pri" data-a="auth">Entrar o crear cuenta</button></div>`;
+ return `<div class="lh"><h2>Mis QR</h2><input id="sq" type="search" placeholder="Buscar por nombre o etiqueta (/)" aria-label="Buscar" value="${esc(q)}"><div class="seg">${[["all","Todos"],["dyn","Dinámicos"],["sta","Estáticos"],["pau","Pausados"]].map(([k,n])=>`<button data-f="${k}">${n}</button>`).join("")}</div></div><div id="gr"></div>`}
+const sh=x=>x.dyn?`https://${HOST}/${x.code}`:x.data;
+function grid(){$$("[data-f]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.f==flt));
+ const v=qrs.filter(x=>(flt=="all"||(flt=="dyn"&&x.dyn)||(flt=="sta"&&!x.dyn)||(flt=="pau"&&x.paused))&&(!q||(x.name+" "+x.tag+" "+x.code).toLowerCase().includes(q)));
+ $("#gr").innerHTML=!qrs.length?`<div class="empty"><h3>Creá tu primer QR</h3><p>Tarda 20 segundos y lo podés medir desde el primer escaneo.</p><button class="btn pri" data-go="crear">Crear QR</button></div>`:!v.length?`<div class="empty"><p>Ningún QR coincide con la búsqueda.</p></div>`:v.map(x=>`<button class="qc" data-c="${x.code}"><span class="th">${qrSvg(sh(x),x.opt)}</span><b>${esc(x.name||x.code)}</b>${x.tag?`<span class="chip">${esc(x.tag)}</span>`:""}<span class="mt"><span class="badge ${x.paused?"p":x.dyn?"":"s"}">${x.paused?"Pausado":x.dyn?"Dinámico":"Estático"}</span><span>${x.dyn?tot(x).toLocaleString("es")+" escaneos":"Sin stats"}</span></span></button>`).join("")}
+function line(a){const w=560,h=150,m=Math.max(1,...a),p=a.map((v,i)=>[i*w/(a.length-1),h-6-v/m*(h-16)]),l=p.map((x,i)=>(i?"L":"M")+x[0].toFixed(1)+" "+x[1].toFixed(1)).join("");
+ return `<svg viewBox="0 0 ${w} ${h}" width="100%" role="img" aria-label="Escaneos en el tiempo"><defs><linearGradient id="la" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FF6B3D" stop-opacity=".35"/><stop offset="1" stop-color="#FF6B3D" stop-opacity="0"/></linearGradient></defs><path d="${l}L${w} ${h}L0 ${h}Z" fill="url(#la)"/><path d="${l}" fill="none" stroke="#FF6B3D" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg>`}
+function lst(t,names,a){const s=Math.max(1,sum(a));return `<div class="card"><h3>${t}</h3>${names.map((n,i)=>`<div class="br"><span>${n}</span><span><i style="width:${a[i]/s*100}%"></i></span><em>${a[i]}</em></div>`).join("")}</div>`}
+function viewDetail(){const x=qrs.find(a=>a.code==cur);if(!x){view="lista";return viewList()}
+ const s=x.s,t=tot(x),hoy=s.daily[89],ay=s.daily[88],dd=ay?Math.round((hoy-ay)/ay*100):0;
+ let h=`<button class="btn sm" data-go="lista">← Mis QR</button><div class="dh card"><div class="th">${qrSvg(sh(x),x.opt)}</div><div><h2>${esc(x.name||x.code)}</h2><p class="mu" style="margin:2px 0">${x.paused?"Pausado":x.dyn?"Dinámico":"Estático"}${x.tag?` · ${esc(x.tag)}`:""}</p>
+ ${x.dyn?`<div style="margin-top:12px"><label for="dd">Destino</label><div class="row2"><input id="dd" value="${esc(x.data)}"><button class="btn" data-a="dest">Guardar</button></div><p class="hint">El QR no cambia, solo el destino. Enlace: <code>${HOST}/${x.code}</code></p></div>`:`<p class="hint">Contenido fijo: no se puede editar ni medir. Creá uno dinámico para ver estadísticas.</p>`}
+ <div class="bt"><button class="btn" data-a="d1">SVG</button><button class="btn" data-a="d2">PNG</button>${x.dyn?`<button class="btn" data-a="copy">Copiar enlace</button><button class="btn" data-a="pause">${x.paused?"Activar":"Pausar"}</button><button class="btn" data-a="csv">Exportar CSV</button>`:""}<button class="btn dng" data-a="del">Eliminar</button></div></div></div>`;
+ if(!x.dyn)return h;
+ if(!t)return h+`<div class="empty"><h3>Todavía nadie escaneó este QR</h3><p>Cuando lo hagan, acá vas a ver cuántos, cuándo y desde dónde.</p><button class="btn pri" data-a="sim">Simular 25 escaneos (demo)</button></div>`;
+ let mx=0,md=0,mh=0;s.heat.forEach((r,d)=>r.forEach((v,k)=>{if(v>mx){mx=v;md=d;mh=k}}));const DN=["lunes","martes","miércoles","jueves","viernes","sábados","domingos"],D="LMXJVSD";
+ return h+`<div class="mx"><div><b data-n="${t}">${t}</b><span>Escaneos totales</span></div><div><b data-n="${Math.round(t*.72)}">0</b><span>Únicos</span></div><div><b>${hoy}</b><span>Hoy vs ayer <em class="${dd>=0?"up":"down"}" style="font-style:normal">${dd>=0?"▲":"▼"} ${Math.abs(dd)}%</em></span></div><div><b style="font-size:20px;line-height:2">${ago(s.last)}</b><span>Último escaneo</span></div></div>
+ <div class="card"><div class="hd"><h3>Escaneos en el tiempo</h3><div class="seg">${[7,30,90].map(r=>`<button data-r="${r}" aria-pressed="${r==range}">${r} d</button>`).join("")}</div></div>${line(s.daily.slice(-range))}</div>
+ <div class="card" style="margin-top:14px"><div class="hd"><h3>¿Cuándo te escanean?</h3><span class="mu" style="font-size:13px">Más actividad: ${DN[md]} a las ${mh}:00</span></div><div class="hm">${s.heat.map((r,d)=>`<span class="hl">${D[d]}</span>`+r.map((v,k)=>`<i style="opacity:${(.08+v/Math.max(1,mx)*.92).toFixed(2)}" title="${D[d]} ${k}:00, ${v}"></i>`).join("")).join("")}</div><div class="hx"><span>0h</span><span>6h</span><span>12h</span><span>18h</span><span>23h</span></div></div>
+ <div class="cs">${lst("Dispositivos",DEV,s.dev)}${lst("Países y ciudades",CTY,s.cty)}${lst("Origen",REF,s.ref)}</div>`}
+function cus(){$$("[data-n]").forEach(el=>{const to=+el.dataset.n,rm=matchMedia("(prefers-reduced-motion:reduce)").matches;if(rm)return el.textContent=to.toLocaleString("es");let t0;const st_=t=>{t0??=t;const p=Math.min(1,(t-t0)/700);el.textContent=Math.round(to*(1-Math.pow(1-p,3))).toLocaleString("es");if(p<1)requestAnimationFrame(st_)};requestAnimationFrame(st_)})}
+function render(){$("#v").innerHTML=view=="crear"?viewCreate():view=="lista"?viewList():viewDetail();
+ $$(".nv").forEach(b=>b.classList.toggle("on",b.dataset.go==(view=="detalle"?"lista":view)));
+ if(view=="crear"){fields();$("#sh").value=f.shape;$("#lg2").checked=f.logo;$("#dyn").checked=f.dyn&&canDyn();pv()}
+ else if(view=="lista"&&user)grid();else if(view=="detalle")cus()}
+function go(v,c){view=v;if(c)cur=c;render();scrollTo(0,0)}
+
+/* ---- acciones ---- */
+const ctx=()=>{if(view=="crear")return{t:curText(),o:f,n:"qr-redixer"};const x=qrs.find(z=>z.code==cur);return{t:sh(x),o:x.opt,n:"qr-"+x.code}};
+function save(){const d=payload();if(!d)return toast("Completá el contenido primero");if(!user)return openLogin(save);
+ const dyn=f.dyn&&canDyn(),code=dyn?f.code:gen();qrs.unshift({code,name:f.name.trim(),tag:f.tag.trim(),type:f.type,data:d,dyn,paused:false,created:Date.now(),opt:{fg:f.fg,bg:f.bg,shape:f.shape,logo:f.logo},s:zero()});persist();f.code=gen();toast("Guardado en mis QR");go("lista")}
+function act(a,b){const x=qrs.find(z=>z.code==cur);
+ if(a=="auth")return user?signOut():openLogin(null);
+ if(a=="sv")return save();
+ if(a=="d1"||a=="d2"){const c=ctx();if(!c.t.trim())return toast("Completá el contenido primero");return a=="d1"?dl(c.n+".svg",qrSvg(c.t,c.o,512),"image/svg+xml"):png(qrSvg(c.t,c.o,1024),c.n+".png")}
+ if(!x)return;
+ if(a=="copy")copy(sh(x));
+ else if(a=="pause"){x.paused=!x.paused;persist();render();toast(x.paused?"QR pausado":"QR activado")}
+ else if(a=="dest"){const u=norm($("#dd").value.trim());try{new URL(u)}catch(e){return toast("Pegá una URL válida")}x.data=u;persist();toast("Destino actualizado: el QR sigue igual")}
+ else if(a=="sim"){const s=x.s,r=Math.random,d=(new Date().getDay()+6)%7,h=new Date().getHours();for(let i=0;i<25;i++){s.daily[89]++;s.heat[d][Math.max(0,Math.min(23,h+(r()*5|0)-2))]++;s.dev[r()*3|0]++;s.cty[r()*4|0]++;s.ref[r()*4|0]++}s.last=Date.now();persist();render()}
+ else if(a=="csv")dl(`escaneos-${x.code}.csv`,"fecha,escaneos\n"+x.s.daily.map((v,i)=>new Date(Date.now()-(89-i)*DAY).toISOString().slice(0,10)+","+v).join("\n"),"text/csv");
+ else if(a=="del"){if(b.dataset.s!="1"){b.dataset.s="1";b.textContent="Confirmar eliminación";return}qrs=qrs.filter(z=>z!=x);persist();go("lista");toast("QR eliminado")}}
+document.addEventListener("click",e=>{const b=e.target.closest("[data-go],[data-t],[data-c],[data-r],[data-a],[data-f]");if(!b)return;const D=b.dataset;
+ if(D.go)return go(D.go);
+ if(D.t){f.type=D.t;$$(".tp").forEach(x=>x.setAttribute("aria-pressed",x==b));fields();pv();return}
+ if(D.c)return go("detalle",D.c);
+ if(D.r){range=+D.r;return render()}
+ if(D.f){flt=D.f;return grid()}
+ act(D.a,b)});
+document.addEventListener("input",e=>{const t=e.target,i=t.id;
+ if(t.dataset.k){f.v[t.dataset.k]=t.value;pv()}else if(i=="nm")f.name=t.value;else if(i=="tg")f.tag=t.value;
+ else if(i=="fg"||i=="bg"){f[i]=t.value;pv()}else if(i=="sq"){q=t.value.toLowerCase();grid()}});
+document.addEventListener("change",e=>{const t=e.target,i=t.id;
+ if(i=="sh"){f.shape=t.value;pv()}else if(i=="lg2"){f.logo=t.checked;pv()}
+ else if(i=="dyn"){if(t.checked&&!user){t.checked=false;openLogin(()=>{f.dyn=true;go("crear")})}else{f.dyn=t.checked;pv()}}});
+document.addEventListener("keydown",e=>{if(e.ctrlKey||e.metaKey||e.altKey||/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)||$("#lg").open)return;
+ if(e.key=="n"||e.key=="N"){e.preventDefault();go("crear")}else if(e.key=="/"){e.preventDefault();go("lista");const s=$("#sq");s&&s.focus()}});
+
+/* ---- inicio ---- */
+(()=>{document.documentElement.dataset.theme=st.get("rdx:t")||"dark";const em=st.get("rdx:u");if(em){user={email:em};let r=null;try{r=JSON.parse(st.get("rdx:q:"+em))}catch(e){}qrs=r||seed()}hdr();render()})();
+</script>
+</body>
+</html>
