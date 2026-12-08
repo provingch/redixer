@@ -5,6 +5,7 @@ use axum::extract::{Path, Query, State};
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::auth::CurrentUser;
 use crate::error::ApiError;
 use crate::repository;
 use crate::state::AppState;
@@ -35,6 +36,7 @@ pub struct StatsResponse {
 
 pub async fn link_stats(
     State(state): State<AppState>,
+    user: CurrentUser,
     Path(code): Path<String>,
     Query(query): Query<StatsQuery>,
 ) -> Result<Json<StatsResponse>, ApiError> {
@@ -45,8 +47,8 @@ pub async fn link_stats(
         )));
     }
 
-    // Deleted and unknown links are indistinguishable to the management API.
-    repository::find_link(&state.pool, &code)
+    // Deleted, unknown, and other users' links are indistinguishable here.
+    repository::find_link(&state.pool, user.id, &code)
         .await?
         .ok_or(ApiError::NotFound)?;
 

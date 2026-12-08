@@ -7,10 +7,10 @@
 
 A high-performance URL shortener with asynchronous click analytics, written in Rust.
 
-> **Status: Phase 3 — click analytics.** Create links, redirect through a Redis
-> cache-aside layer, rate-limit the management API, publish click events to Redis
-> Streams, aggregate them asynchronously, and query per-link stats. Observability
-> and benchmarks are planned in later phases.
+> **Status: Phase 6 — accounts and frontend.** Create links, redirect through a
+> Redis cache-aside layer, rate-limit the management API, publish click events to
+> Redis Streams, aggregate them asynchronously, query per-link stats, and sign in
+> with a local account or Google. Every account only sees its own links.
 
 ## Why another URL shortener?
 
@@ -28,13 +28,19 @@ clarity and small, explainable trade-offs over cleverness.
 
 ## Features (current)
 
-- `GET /` with a minimal landing page and a create-link form.
-- `GET /health` with real PostgreSQL and Redis checks.
+- Embedded dashboard at `/` with username/password and Google sign-in.
+- `GET /health` with real PostgreSQL and Redis checks, and Prometheus metrics at
+  `/metrics`.
+- Local accounts hashed with Argon2id and server-side sessions stored in
+  PostgreSQL. The browser only holds an `HttpOnly` session cookie.
+- Links are owned by the account that created them. Management endpoints return
+  `404` for links owned by another account.
 - `POST /api/links` with optional custom alias and expiration.
 - `GET /:code` with `302 Found` redirects served from a Redis cache-aside layer.
 - Cache invalidation on delete with short-lived tombstones.
 - Atomic Lua token-bucket rate limiting on `/api/*`, keyed by client IP.
-- `GET /api/links/:code` and `DELETE /api/links/:code` (soft delete).
+- `GET /api/links/:code`, `DELETE /api/links/:code` (soft delete), and
+  `GET /api/links/:code/qr` for SVG QR codes.
 - Click events published to a Redis Stream without synchronous analytics writes.
 - Background worker with a consumer group, pending-event reclaim, retries, and
   `XACK` after commit.
@@ -69,24 +75,63 @@ and URL validation.
 
 ## Endpoints
 
-| Method | Path | Description |
-| --- | --- | --- |
-| `GET` | `/` | Minimal landing page and create-link form. |
-| `GET` | `/health` | Liveness/readiness check (queries PostgreSQL). |
-| `POST` | `/api/links` | Create a short link. |
-| `GET` | `/:code` | Redirect to the target URL. |
-| `GET` | `/api/links/:code` | Link details. |
-| `GET` | `/api/links/:code/stats` | All-time and daily click stats. |
-| `DELETE` | `/api/links/:code` | Soft-delete a link. |
+| Method | Path | Auth | Description |
+| --- | --- | --- | --- |
+| `GET` | `/` | — | Embedded dashboard and sign-in page. |
+| `GET` | `/health` | — | Liveness/readiness check (queries PostgreSQL). |
+| `GET` | `/metrics` | — | Prometheus metrics. |
+| `GET` | `/:code` | — | Redirect to the target URL. |
+| `POST` | `/api/auth/register` | — | Create an account and start a session. |
+| `POST` | `/api/auth/login` | — | Sign in with username and password. |
+| `POST` | `/api/auth/logout` | cookie | Destroy the current session. |
+| `GET` | `/api/auth/me` | cookie | Current account. |
+| `GET` | `/api/auth/google/start` | — | Start Google OAuth (PKCE). |
+| `GET` | `/api/auth/google/callback` | — | Google OAuth callback. |
+| `GET` | `/api/links` | cookie | List the current account's links. |
+| `POST` | `/api/links` | cookie | Create a short link. |
+| `GET` | `/api/links/:code` | cookie | Link details. |
+| `GET` | `/api/links/:code/stats` | cookie | All-time and daily click stats. |
+| `GET` | `/api/links/:code/qr` | cookie | SVG QR code for the short link. |
+| `DELETE` | `/api/links/:code` | cookie | Soft-delete a link. |
 
 `/api/*` is rate limited per client IP. Redirects are not, because they are the
 hot read path; when the limiter is exceeded the API returns `429 Too Many
 Requests` with a `Retry-After` header.
 
+### Accounts and sessions
+
+Register or log in once, then reuse the cookie jar for management calls:
+
+```bash
+curl -c cookies.txt -X POST http://localhost:8080/api/auth/register \
+  -H 'content-type: application/json' \
+  -d '{"username":"demo","password":"correct-horse-battery"}'
+
+curl -b cookies.txt http://localhost:8080/api/auth/me
+```
+
+Sessions live in PostgreSQL and the cookie is `HttpOnly`, `SameSite=Lax`, and
+`Secure` whenever `REDIXER_PUBLIC_BASE_URL` is HTTPS. Only the SHA-256 hash of
+the token is stored, so a database leak does not expose usable sessions. Login
+is also rate limited like the rest of `/api/*`, and an unknown username and a
+wrong password return the same `401`.
+
+Google sign-in uses the authorization-code flow with PKCE. Configure the three
+Google variables described in [Configuration](#configuration) and register
+`${REDIXER_PUBLIC_BASE_URL}/api/auth/google/callback` as the authorized redirect
+URI in Google Cloud Console. The first Google login creates an account; if a
+local account already has the same verified email, the identity is linked to it.
+When Google is not configured, `/api/auth/google/start` returns `404` and the
+dashboard still works with username/password.
+
+Existing links from before accounts were introduced are assigned to a `legacy`
+account that cannot log in. They keep redirecting but are not visible in any
+dashboard.
+
 ### Create a link
 
 ```bash
-curl -i -X POST http://localhost:8080/api/links \
+curl -i -b cookies.txt -X POST http://localhost:8080/api/links \
   -H 'content-type: application/json' \
   -d '{"url":"https://example.com/landing","alias":"example","expires_at":null}'
 ```
@@ -158,7 +203,11 @@ API, worker, PostgreSQL, and Redis without publishing the databases. Create a
 
 ```bash
 POSTGRES_PASSWORD=<strong-random-password>
-PUBLIC_BASE_URL=http://203.0.113.10:8080
+PUBLIC_BASE_URL=https://redixer.example.com
+# Optional: enables "Continue with Google".
+GOOGLE_CLIENT_ID=<client-id>.apps.googleusercontent.com
+GOOGLE_CLIENT_SECRET=<client-secret>
+GOOGLE_REDIRECT_URL=https://redixer.example.com/api/auth/google/callback
 ```
 
 ```bash
@@ -187,6 +236,10 @@ traffic and TLS. PostgreSQL and Redis stay on the internal Compose network.
 | `REDIXER_WORKER_BATCH_SIZE` | `100` | Events processed per batch. |
 | `REDIXER_WORKER_BLOCK_MS` | `5000` | `XREADGROUP` block timeout. |
 | `REDIXER_WORKER_CLAIM_IDLE_MS` | `60000` | Idle time before reclaiming pending events. |
+| `REDIXER_SESSION_TTL_SECONDS` | `2592000` | Login session lifetime (30 days). |
+| `REDIXER_GOOGLE_CLIENT_ID` | — | Google OAuth client ID. Enables Google sign-in when all three Google values are set. |
+| `REDIXER_GOOGLE_CLIENT_SECRET` | — | Google OAuth client secret. Never logged. |
+| `REDIXER_GOOGLE_REDIRECT_URL` | — | Must exactly match the authorized redirect URI in Google Cloud Console. |
 
 `DATABASE_URL` is also expected by `sqlx-cli` for `cargo sqlx prepare` and
 `sqlx migrate`; `.env.example` sets both to the same local database.
@@ -221,8 +274,10 @@ cargo test -p redixer-core
 
 ### Compile-time checked SQL
 
-Queries use `sqlx::query!` / `query_as!`, so the build needs either a live
-database or an offline query cache. The repository commits `.sqlx/`:
+Most queries use `sqlx::query!` / `query_as!`, so the build needs either a live
+database or an offline query cache. Newer auth and ownership queries use the
+runtime `sqlx::query` API so small changes do not require regenerating the
+cache. The repository commits `.sqlx/`:
 
 ```bash
 # With PostgreSQL running and migrations applied:
@@ -235,7 +290,7 @@ CI builds with `SQLX_OFFLINE=true` and does not need a database to compile.
 
 ```text
 crates/
-  api/    HTTP server (axum): create, redirect, detail, delete, stats
+  api/    HTTP server (axum): auth, links, redirect, stats, QR, metrics
   core/   Shared models, config, errors, short codes, validation, events
   worker/ Redis Stream consumer and PostgreSQL aggregation
 migrations/
@@ -250,9 +305,10 @@ The API and worker share `redixer-core` for configuration and event types.
 - [x] Phase 1 — MVP: workspace, PostgreSQL, create/redirect, tests, CI.
 - [x] Phase 2 — Redis cache-aside, Lua rate limiting, cache invalidation.
 - [x] Phase 3 — Click events in Redis Streams, worker, aggregation, stats API.
-- [ ] Phase 4 — Structured tracing, Prometheus metrics, Grafana dashboard.
-- [ ] Phase 5 — k6 benchmarks with and without cache/queue.
-- [ ] Phase 6 — Frontend, QR codes, API keys, final docs and demo.
+- [x] Phase 4 — Structured tracing, Prometheus metrics, Grafana dashboard.
+- [x] Phase 5 — k6 benchmarks with and without cache/queue.
+- [x] Phase 6 — Frontend, QR codes, accounts (username/password + Google),
+  final docs and demo.
 
 ## Limitations
 
@@ -265,7 +321,8 @@ The API and worker share `redixer-core` for configuration and event types.
 - Deleting a link writes a 5-minute tombstone instead of deleting the cache key;
   this closes the race with a concurrent cache fill at the cost of a small,
   bounded number of tombstone keys.
-- Rate limiting is per API instance/Redis, not per API key yet.
+- Rate limiting is per client IP and per Redis instance, not per account yet.
+- Links created before accounts existed belong to a non-login `legacy` account.
 - Click stats are eventually consistent and lag by up to one worker batch and
   block interval.
 - The stream uses an approximate `MAXLEN`, so an extreme backlog can drop the

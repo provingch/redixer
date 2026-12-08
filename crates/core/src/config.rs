@@ -56,6 +56,18 @@ pub struct Config {
     /// Minimum idle time before the worker reclaims a pending event.
     #[serde(default = "default_worker_claim_idle_ms")]
     pub worker_claim_idle_ms: u64,
+    /// Lifetime of a login session, in seconds.
+    #[serde(default = "default_session_ttl_seconds")]
+    pub session_ttl_seconds: u64,
+    /// Google OAuth client ID. Empty disables Google sign-in.
+    #[serde(default)]
+    pub google_client_id: String,
+    /// Google OAuth client secret. Never logged.
+    #[serde(default)]
+    pub google_client_secret: String,
+    /// Must match the redirect URI registered in Google Cloud Console.
+    #[serde(default)]
+    pub google_redirect_url: String,
 }
 
 impl Config {
@@ -72,6 +84,18 @@ impl Config {
     /// Builds the absolute short URL for a code.
     pub fn short_url(&self, code: &str) -> String {
         format!("{}/{}", self.public_base_url.trim_end_matches('/'), code)
+    }
+
+    /// Google sign-in is available only when the three OAuth values are set.
+    pub fn google_oauth_enabled(&self) -> bool {
+        !self.google_client_id.is_empty()
+            && !self.google_client_secret.is_empty()
+            && !self.google_redirect_url.is_empty()
+    }
+
+    /// Session cookies are marked `Secure` whenever the public URL is HTTPS.
+    pub fn cookie_secure(&self) -> bool {
+        self.public_base_url.starts_with("https://")
     }
 
     fn validate(&self) -> Result<(), ConfigError> {
@@ -148,6 +172,33 @@ impl Config {
                 "REDIXER_WORKER_CLAIM_IDLE_MS must be greater than zero",
             ));
         }
+        if self.session_ttl_seconds == 0 {
+            return Err(ConfigError::Invalid(
+                "REDIXER_SESSION_TTL_SECONDS must be greater than zero",
+            ));
+        }
+
+        // Google is optional, but a partial configuration is a deployment error.
+        let google_values = [
+            !self.google_client_id.is_empty(),
+            !self.google_client_secret.is_empty(),
+            !self.google_redirect_url.is_empty(),
+        ];
+        if google_values.iter().any(|set| *set) && !google_values.iter().all(|set| *set) {
+            return Err(ConfigError::Invalid(
+                "REDIXER_GOOGLE_CLIENT_ID, REDIXER_GOOGLE_CLIENT_SECRET and REDIXER_GOOGLE_REDIRECT_URL must be set together",
+            ));
+        }
+        if !self.google_redirect_url.is_empty() {
+            let redirect = url::Url::parse(&self.google_redirect_url).map_err(|_| {
+                ConfigError::Invalid("REDIXER_GOOGLE_REDIRECT_URL must be a valid absolute URL")
+            })?;
+            if !matches!(redirect.scheme(), "http" | "https") {
+                return Err(ConfigError::Invalid(
+                    "REDIXER_GOOGLE_REDIRECT_URL must use http or https",
+                ));
+            }
+        }
 
         let public_url = url::Url::parse(&self.public_base_url).map_err(|_| {
             ConfigError::Invalid("REDIXER_PUBLIC_BASE_URL must be a valid absolute URL")
@@ -189,6 +240,10 @@ impl fmt::Debug for Config {
             .field("worker_batch_size", &self.worker_batch_size)
             .field("worker_block_ms", &self.worker_block_ms)
             .field("worker_claim_idle_ms", &self.worker_claim_idle_ms)
+            .field("session_ttl_seconds", &self.session_ttl_seconds)
+            .field("google_client_id", &self.google_client_id)
+            .field("google_client_secret", &"<redacted>")
+            .field("google_redirect_url", &self.google_redirect_url)
             .finish()
     }
 }
@@ -247,4 +302,8 @@ fn default_worker_block_ms() -> u64 {
 
 fn default_worker_claim_idle_ms() -> u64 {
     60_000
+}
+
+fn default_session_ttl_seconds() -> u64 {
+    60 * 60 * 24 * 30
 }

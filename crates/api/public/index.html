@@ -186,14 +186,14 @@ main{max-width:1040px}
         <button role="tab" id="t-up" aria-selected="false">Crear cuenta</button>
       </div>
       <button type="button" class="btn gb" id="gg"><svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>Continuar con Google</button>
-      <div class="or">o con correo</div>
+      <div class="or">o con usuario</div>
       <form id="af" novalidate>
-        <div class="f"><label for="em">API Key</label><input id="em" type="text" placeholder="redixer-XXXXXXXXXXXXXXXX" autocomplete="off"></div>
-        <div class="f"><label for="pw">(opcional) Contraseña</label><input id="pw" type="password" placeholder="no requerida aún"></div>
+        <div class="f"><label for="em">Usuario</label><input id="em" type="text" placeholder="tu-usuario" autocomplete="username"></div>
+        <div class="f"><label for="pw">Contraseña</label><input id="pw" type="password" placeholder="Mínimo 10 caracteres" autocomplete="current-password"></div>
         <p class="err" id="er" role="alert"></p>
-        <button class="btn pri" style="width:100%;justify-content:center" id="sb">Conectar</button>
+        <button class="btn pri" style="width:100%;justify-content:center" id="sb">Entrar</button>
       </form>
-      <p class="note">Versión de prueba: los usuarios y enlaces se guardan solo en este navegador. Al conectar la API, el login y los enlaces pasan a ser del servidor.</p>
+      <p class="note">Creá una cuenta con usuario y contraseña, o entrá con Google. Cada cuenta ve solo sus propios enlaces.</p>
     </div>
   </div>
 </section>
@@ -217,7 +217,7 @@ main{max-width:1040px}
       <button type="button" class="tg" id="tg" aria-expanded="false">Mostrar opciones</button>
       <div class="opts" id="op" hidden>
         <div><label for="ma">Alias (opcional)</label><input id="ma" placeholder="verano-2027" autocomplete="off"></div>
-        <div><label for="mt">Etiqueta (opcional)</label><input id="mt" maxlength="20" placeholder="Instagram" autocomplete="off"></div><div><label for="mx">Límite de clicks</label><input id="mx" type="number" min="0" inputmode="numeric" placeholder="Sin límite"></div><div><label for="me">Vencimiento</label><select id="me"><option value="0">Sin vencimiento</option><option value="1">En 1 día</option><option value="7">En 7 días</option><option value="30">En 30 días</option></select></div>
+        <div><label for="me">Vencimiento</label><select id="me"><option value="0">Sin vencimiento</option><option value="1">En 1 día</option><option value="7">En 7 días</option><option value="30">En 30 días</option></select></div>
       </div>
       <p class="err" id="me2" role="alert" style="margin:10px 0 0;min-height:0"></p>
       <div class="res" id="rs" hidden><code id="rc"></code><button type="button" class="btn sm" id="rb"><svg class="ic"><use href="#i-copy"/></svg>Copiar</button></div>
@@ -240,23 +240,43 @@ main{max-width:1040px}
 
 <script>
 const HOST="redixer.zapto.org",$=s=>document.querySelector(s),DAY=864e5;
-const API_BASE=`https://${HOST}`;
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const ic=n=>`<svg class="ic"><use href="#i-${n}"/></svg>`;
 const SL={active:"Activo",paused:"Pausado",expired:"Expirado"};
 const REF=["Directo","WhatsApp","Instagram","Google"],DEV=["Móvil","Escritorio","Tablet"];
-let apiKey=null,links=[],filter="all",open=null,tt;
+let links=[],filter="all",open=null,tt,currentUser=null;
+
+async function request(path,options={}){
+  return fetch(path,{credentials:"same-origin",...options});
+}
+
+async function sendCredentials(path,username,password){
+  const res=await request(path,{
+    method:"POST",
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({username,password})
+  });
+  if(!res.ok){
+    const err=await res.json().catch(()=>({}));
+    throw new Error(err.error||`HTTP ${res.status}`);
+  }
+  return await res.json();
+}
 
 const api={
-  async load(key){
-    const res=await fetch(`${API_BASE}/api/links`,{headers:{"X-Api-Key":key}});
-    if(!res.ok)return [];
+  async me(){
+    const res=await request("/api/auth/me");
+    return res.ok?await res.json():null;
+  },
+  async load(){
+    const res=await request("/api/links");
+    if(!res.ok)throw new Error(`HTTP ${res.status}`);
     return await res.json();
   },
-  async create(key,payload){
-    const res=await fetch(`${API_BASE}/api/links`,{
+  async create(payload){
+    const res=await request("/api/links",{
       method:"POST",
-      headers:{"Content-Type":"application/json","X-Api-Key":key},
+      headers:{"Content-Type":"application/json"},
       body:JSON.stringify(payload)
     });
     if(!res.ok){
@@ -265,15 +285,18 @@ const api={
     }
     return await res.json();
   },
-  async stats(key,code){
-    const res=await fetch(`${API_BASE}/api/links/${code}/stats`,{headers:{"X-Api-Key":key}});
+  async stats(code){
+    const res=await request(`/api/links/${code}/stats`);
     if(!res.ok)return {total_clicks:0,last_clicked_at:null};
     return await res.json();
   },
-  async remove(key,code){
-    const res=await fetch(`${API_BASE}/api/links/${code}`,{method:"DELETE",headers:{"X-Api-Key":key}});
+  async remove(code){
+    const res=await request(`/api/links/${code}`,{method:"DELETE"});
     if(!res.ok&&res.status!=404)throw new Error(`HTTP ${res.status}`);
-  }
+  },
+  register(username,password){return sendCredentials("/api/auth/register",username,password)},
+  login(username,password){return sendCredentials("/api/auth/login",username,password)},
+  async logout(){await request("/api/auth/logout",{method:"POST"})}
 };
 
 function toLink(l){
@@ -298,30 +321,48 @@ function spark(a,w,h){const m=Math.max(1,...a),p=a.map((v,i)=>`${(i*w/13).toFixe
 
 /* ---- auth ---- */
 let mode="in";
-function setMode(m){mode=m;$("#t-in").setAttribute("aria-selected",m=="in");$("#t-up").setAttribute("aria-selected",m=="up");$("#sb").textContent=m=="in"?"Conectar":"Crear cuenta";$("#pw").placeholder=m=="in"?"no requerida aún":"no requerida aún";$("#er").textContent=""}
+async function showApp(user){
+  currentUser=user;
+  $("#who").textContent=user.username;
+  $("#auth").hidden=true;
+  $("#app").hidden=false;
+  try{
+    links=(await api.load()).map(toLink);
+    render();
+  }catch(err){
+    toast("No se pudieron cargar los enlaces");
+  }
+}
+function showAuth(){
+  $("#app").hidden=true;
+  $("#auth").hidden=false;
+  links=[];
+  closeDr();
+}
+function setMode(m){mode=m;$("#t-in").setAttribute("aria-selected",m=="in");$("#t-up").setAttribute("aria-selected",m=="up");$("#sb").textContent=m=="in"?"Entrar":"Crear cuenta";$("#pw").autocomplete=m=="in"?"current-password":"new-password";$("#er").textContent=""}
 $("#t-in").onclick=()=>setMode("in");$("#t-up").onclick=()=>setMode("up");
 $("#af").onsubmit=async e=>{
   e.preventDefault();
-  const key=$("#em").value.trim();
-  if(!key||!key.startsWith("redixer-"))return $("#er").textContent="La API Key debe empezar con 'redixer-'";
+  const username=$("#em").value.trim(),password=$("#pw").value,er=$("#er");
+  er.textContent="";
+  if(!username)return er.textContent="Ingresá tu usuario.";
+  if(password.length<10)return er.textContent="La contraseña debe tener al menos 10 caracteres.";
+  const action=mode=="in"?"login":"register";
   try{
-    apiKey=key;
-    localStorage.setItem("rdx:key",key);
-    links=await api.load(key);
-    $("#auth").hidden=true;
-    $("#app").hidden=false;
-    $("#who").textContent=key;
-    render();
+    const user=action=="in"?await api.login(username,password):await api.register(username,password);
+    await showApp(user);
+    toast(action=="in"?"Sesión iniciada":"Cuenta creada");
   }catch(err){
-    $("#er").textContent=err.message||"Error conectando";
+    er.textContent=err.message||"No se pudo autenticar";
   }
 };
-$("#gg").onclick=async()=>{
-  const key=prompt("Ingresá tu API Key (ej: redixer-XXXXXXXXXXXXXXXX)");
-  if(!key||!key.startsWith("redixer-"))return;
-  try{apiKey=key;localStorage.setItem("rdx:key",key);links=await api.load(key);$("#auth").hidden=true;$("#app").hidden=false;$("#who").textContent=key;render();toast("Conectado")}catch(err){$("#er").textContent=err.message||"Error conectando"}
+$("#gg").onclick=()=>{location.href="/api/auth/google/start"};
+$("#lo").onclick=async()=>{
+  try{await api.logout()}catch(_){}
+  currentUser=null;
+  $("#em").value="";$("#pw").value="";
+  showAuth();setMode("in");
 };
-$("#lo").onclick=()=>{apiKey=null;localStorage.removeItem("rdx:key");links=[];closeDr();$("#app").hidden=true;$("#auth").hidden=false;$("#em").value="";$("#pw").value="";setMode("in")};
 $("#th").onclick=()=>{const d=document.documentElement,dark=d.dataset.theme?d.dataset.theme=="dark":matchMedia("(prefers-color-scheme:dark)").matches;d.dataset.theme=dark?"light":"dark";localStorage.setItem("rdx:t",d.dataset.theme)};
 
 /* ---- crear ---- */
@@ -336,12 +377,12 @@ $("#mf").onsubmit=async e=>{
   if(alias){if(!/^[\w-]{3,24}$/.test(alias))return er.textContent="El alias usa 3 a 24 letras, números, guiones o guion bajo."}
   const d=+$("#me").value;
   try{
-    const created=await api.create(apiKey,{url,alias:alias||undefined,expires_at:d?new Date(Date.now()+d*DAY).toISOString():null});
+    const created=await api.create({url,alias:alias||undefined,expires_at:d?new Date(Date.now()+d*DAY).toISOString():null});
     links.unshift(toLink(created));
     $("#rc").textContent=`${HOST}/${created.code}`;
     $("#rb").onclick=()=>copy(created.code);
     $("#rs").hidden=false;
-    $("#mu").value="";$("#ma").value=$("#mt").value=$("#mx").value="";$("#pv").textContent="tu-alias";
+    $("#mu").value="";$("#ma").value="";$("#pv").textContent="tu-alias";
     filter="all";render();toast("Enlace creado");
   }catch(err){er.textContent=err.message||"Error creando enlace";}
 };
@@ -369,7 +410,7 @@ async function drawer(){
   const l=links.find(x=>x.code==open);if(!l)return closeDr();
   // Fetch real stats from backend
   let stData={total_clicks:0,last_clicked_at:null};
-  try{stData=await api.stats(apiKey,l.code)}catch(e){stData={total_clicks:0,last_clicked_at:null}}
+  try{stData=await api.stats(l.code)}catch(e){stData={total_clicks:0,last_clicked_at:null}}
   const t=stData.total_clicks||0,s=status(l);
   $("#dr").innerHTML=`<div class="dh"><div><h3>${HOST}/${esc(l.code)}</h3><p class="dest" style="max-width:32ch" title="${esc(l.url)}">${esc(l.url)}</p></div><button class="ib" data-d="close" aria-label="Cerrar">${ic("x")}</button></div>
   <span class="badge s-${s}">${SL[s]}</span>
@@ -390,15 +431,22 @@ $("#dr").onclick=async e=>{const b=e.target.closest("[data-d]");if(!b)return;con
   else if(k=="pause"){l.paused=!l.paused;render();toast(l.paused?"Enlace pausado":"Enlace activado")}
   else if(k=="url"){let u=$("#de").value.trim();if(!/^https?:\/\//i.test(u))u="https://"+u;try{new URL(u)}catch(_){return $("#de2").textContent="Pegá una URL válida."}l.url=u;render();toast("Destino guardado")}  
   else if(k=="qr"){const q=qrcode(0,"M");q.addData(`https://${HOST}/${l.code}`);q.make();dl(`qr-${l.code}.svg`,q.createSvgTag({cellSize:10,margin:2}),"image/svg+xml")}
-  else if(k=="del"){if(b.dataset.s!="1"){b.dataset.s="1";b.textContent="Confirmar eliminación";return}try{await api.remove(apiKey,l.code)}catch(err){return $("#de2").textContent=err.message||"No se pudo eliminar"}links=links.filter(x=>x!=l);closeDr();render();toast("Enlace eliminado")}};
+  else if(k=="del"){if(b.dataset.s!="1"){b.dataset.s="1";b.textContent="Confirmar eliminación";return}try{await api.remove(l.code)}catch(err){return $("#de2").textContent=err.message||"No se pudo eliminar"}links=links.filter(x=>x!=l);closeDr();render();toast("Enlace eliminado")}};
 
 /* ---- inicio ---- */
-(()=>{
+(async()=>{
   const t=localStorage.getItem("rdx:t");if(t)document.documentElement.dataset.theme=t;
-  const key=localStorage.getItem("rdx:key");
-  if(!key){setMode("in");return}
-  apiKey=key;$("#em").value=key;$("#auth").hidden=true;$("#app").hidden=false;$("#who").textContent=key;
-  api.load(key).then(l=>{links=l;render()}).catch(()=>{localStorage.removeItem("rdx:key");apiKey=null;$("#app").hidden=true;$("#auth").hidden=false;setMode("in");$("#er").textContent="No se pudo conectar. Revisá tu API Key."})
+  const params=new URLSearchParams(location.search);
+  try{
+    const user=await api.me();
+    if(user){
+      if(params.get("auth_error"))history.replaceState({},"","/");
+      await showApp(user);
+      return;
+    }
+  }catch(_){}
+  showAuth();setMode("in");
+  if(params.get("auth_error"))$("#er").textContent="No se pudo completar el login con Google.";
 })();
 </script>
 </body>

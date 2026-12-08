@@ -183,3 +183,70 @@ turn the recorded events into queryable click statistics.
   shows up in the Phase 5 benchmarks.
 - Add a unique consumer suffix when running more than one worker replica, and
   test `XAUTOCLAIM` explicitly against a killed consumer.
+
+## Phase 6 — accounts, sessions, and Google sign-in (2026-12-08)
+
+### Goal
+
+Replace the demo API-key gate with real accounts: username/password and Google
+sign-in, server-side sessions, and links owned by the account that created them.
+
+### Rust concepts used
+
+- **Custom extractors:** `CurrentUser` implements `FromRequestParts<AppState>`.
+  Session resolution happens once per request, and handlers declare the
+  authenticated account as an ordinary argument. Missing or expired sessions
+  reject with `ApiError::Unauthorized` before the handler runs.
+- **Typed cookies:** `axum-extra`'s `CookieJar` reads and writes the session
+  cookie. The raw token is random and `HttpOnly`; only its SHA-256 hash reaches
+  PostgreSQL, so a database leak does not yield usable sessions.
+- **Argon2id password hashing:** `argon2` generates a per-password salt and a
+  PHC string. Verification parses that string and compares in constant time.
+- **Manual OAuth 2.0 + PKCE:** the authorization-code flow is small enough to
+  implement with `reqwest` and `url`. `state` and the PKCE verifier travel in a
+  short-lived `HttpOnly` cookie; the callback checks `state`, exchanges the code
+  with the verifier, and requires `email_verified`.
+- **One session model for both login paths:** local login and the Google
+  callback both call `auth::create_session`, so the rest of the API never learns
+  how the account authenticated.
+- **Ownership in SQL, not in Rust:** every management query filters by
+  `owner_id`, and `soft_delete` returns `rows_affected` to distinguish "deleted"
+  from "not yours". The handler maps both "missing" and "not yours" to `404` so
+  the API does not reveal other accounts' codes.
+- **Runtime `sqlx::query` for auth code:** auth queries changed often during
+  development, and each macro change requires regenerating the offline cache.
+  The runtime API keeps the query text local and defers type checks to the
+  database; the older, stable queries keep compile-time checks.
+- **Test harness auth:** the shared `TestApp` creates a user and a session
+  directly in PostgreSQL and attaches the cookie to every request. Tests that
+  need isolation create a second account through the real registration endpoint.
+
+### Trade-offs
+
+- **Sessions in PostgreSQL, not Redis:** auth keeps working when Redis is down,
+  matching the fail-open design of the cache and click stream. It costs one
+  indexed lookup per authenticated request instead of a Redis roundtrip.
+- **Argon2 runs inline:** login volume is low, and a blocking thread pool would
+  add moving parts. `spawn_blocking` is the next step if login traffic grows.
+- **Email linking is conservative:** a Google identity links to an existing
+  account only when the stored email matches exactly, and an email already linked
+  to another `google_sub` is rejected instead of merged.
+- **Legacy data:** pre-account links belong to a `legacy` user with an
+  unusable credential. They keep redirecting but cannot be managed from the
+  dashboard.
+- **`SameSite=Lax` instead of a CSRF token:** cross-site form POSTs do not carry
+  the cookie, which covers the mutating endpoints today. A separate CSRF token
+  becomes necessary if the cookie ever needs `SameSite=None`.
+- **No session cleanup job yet:** expired sessions are ignored on lookup but stay
+  in the table until a periodic delete is added.
+
+### What I would revisit
+
+- Move Argon2 to `spawn_blocking` with a bounded pool if login latency or CPU
+  becomes visible in metrics.
+- Add an email column to local registration, plus password reset, so more
+  accounts can link Google identities.
+- Delete expired sessions on a schedule and cap sessions per user.
+- Add a CSRF token if the frontend ever moves to a different origin.
+- Hide or disable the Google button when the server reports that OAuth is not
+  configured, instead of letting the redirect return `404`.

@@ -1,3 +1,4 @@
+pub mod account;
 pub mod health;
 pub mod home;
 pub mod links;
@@ -26,6 +27,12 @@ pub fn router(state: AppState) -> Router {
     // Only the management API is rate limited. Redirects are the hot read path
     // and stay outside this nested router.
     let api = Router::<AppState>::new()
+        .route("/auth/register", post(account::register))
+        .route("/auth/login", post(account::login))
+        .route("/auth/logout", post(account::logout))
+        .route("/auth/me", get(account::me))
+        .route("/auth/google/start", get(account::google_start))
+        .route("/auth/google/callback", get(account::google_callback))
         .route("/links", post(links::create_link))
         .route("/links", get(links::list_links))
         .route(

@@ -5,12 +5,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::body::Body;
-use axum::http::{HeaderMap, Request, StatusCode};
+use axum::http::{HeaderMap, Request, StatusCode, header};
 use http_body_util::BodyExt;
+use redixer_api::auth::SESSION_COOKIE;
 use redixer_api::{build_router, connect_redis};
 use redixer_core::Config;
 use redixer_core::events::{DEFAULT_CLICK_CONSUMER_GROUP, DEFAULT_CLICK_STREAM_KEY};
+use sha2::{Digest, Sha256};
 use sqlx::PgPool;
+use sqlx::Row;
 use sqlx::postgres::PgPoolOptions;
 use testcontainers_modules::postgres::Postgres;
 use testcontainers_modules::redis::{REDIS_PORT, Redis};
@@ -49,6 +52,11 @@ pub struct TestApp {
     /// Connection to the test Redis, when `TestOptions::redis` is enabled.
     pub redis: Option<redis::aio::ConnectionManager>,
     pub click_stream_key: String,
+    /// Owner of links created through the default session.
+    pub user_id: i64,
+    /// Cookie header for a default test user, attached to every request unless
+    /// the test supplies its own `Cookie` header.
+    auth_cookie: String,
     _postgres: Option<ContainerAsync<Postgres>>,
     _redis: Option<ContainerAsync<Redis>>,
 }
@@ -135,15 +143,25 @@ impl TestApp {
             worker_batch_size: 100,
             worker_block_ms: 5_000,
             worker_claim_idle_ms: 60_000,
+            session_ttl_seconds: 60 * 60,
+            google_client_id: String::new(),
+            google_client_secret: String::new(),
+            google_redirect_url: String::new(),
         };
 
         let router = build_router(pool.clone(), config, redis.clone(), None);
+
+        // Management endpoints require a session. Create one directly so each
+        // test does not spend rate-limit tokens or argon2 time on login.
+        let (token, user_id) = create_test_session(&pool).await;
 
         Self {
             router,
             pool,
             redis,
             click_stream_key: options.click_stream_key,
+            user_id,
+            auth_cookie: format!("{SESSION_COOKIE}={token}"),
             _postgres: postgres,
             _redis: redis_container,
         }
@@ -195,7 +213,75 @@ impl TestApp {
         .await
     }
 
-    async fn request(&self, request: Request<Body>) -> TestResponse {
+    pub async fn get_with_cookie(&self, uri: &str, cookie: &str) -> TestResponse {
+        self.request(
+            Request::builder()
+                .uri(uri)
+                .header(header::COOKIE, cookie)
+                .body(Body::empty())
+                .expect("failed to build GET request"),
+        )
+        .await
+    }
+
+    pub async fn post_json_with_cookie(
+        &self,
+        uri: &str,
+        cookie: &str,
+        body: &serde_json::Value,
+    ) -> TestResponse {
+        self.request(
+            Request::builder()
+                .method("POST")
+                .uri(uri)
+                .header("content-type", "application/json")
+                .header(header::COOKIE, cookie)
+                .body(Body::from(body.to_string()))
+                .expect("failed to build POST request"),
+        )
+        .await
+    }
+
+    pub async fn delete_with_cookie(&self, uri: &str, cookie: &str) -> TestResponse {
+        self.request(
+            Request::builder()
+                .method("DELETE")
+                .uri(uri)
+                .header(header::COOKIE, cookie)
+                .body(Body::empty())
+                .expect("failed to build DELETE request"),
+        )
+        .await
+    }
+
+    /// Creates an independent account and returns its `Cookie` header.
+    pub async fn create_account(&self, username: &str) -> String {
+        let response = self
+            .post_json(
+                "/api/auth/register",
+                &serde_json::json!({ "username": username, "password": "correct-horse-battery" }),
+            )
+            .await;
+        assert_eq!(
+            response.status,
+            StatusCode::CREATED,
+            "registration failed for {username}"
+        );
+        let cookie = response
+            .header("set-cookie")
+            .expect("registration did not set a cookie");
+        cookie.split(';').next().unwrap_or(cookie).to_owned()
+    }
+
+    async fn request(&self, mut request: Request<Body>) -> TestResponse {
+        if !self.auth_cookie.is_empty() && !request.headers().contains_key(header::COOKIE) {
+            request.headers_mut().insert(
+                header::COOKIE,
+                axum::http::HeaderValue::from_str(&self.auth_cookie)
+                    .expect("invalid test cookie header"),
+            );
+        }
+
         let response = self
             .router
             .clone()
@@ -259,6 +345,35 @@ pub fn unique_client_key() -> String {
 
     let suffix = COUNTER.fetch_add(1, Ordering::Relaxed);
     format!("test-client-{}-{suffix}", std::process::id())
+}
+
+/// Creates a user and a session directly in PostgreSQL, bypassing argon2 and
+/// the login rate limiter. Returns the raw session token and the user id.
+async fn create_test_session(pool: &PgPool) -> (String, i64) {
+    let token = unique_code("session");
+    let token_hash = Sha256::digest(token.as_bytes()).to_vec();
+    let username = unique_code("tester");
+
+    let user_id: i64 =
+        sqlx::query("INSERT INTO users (username, google_sub) VALUES ($1, $2) RETURNING id")
+            .bind(&username)
+            .bind(format!("google-{token}"))
+            .fetch_one(pool)
+            .await
+            .expect("failed to create test user")
+            .get("id");
+
+    sqlx::query(
+        "INSERT INTO sessions (token_hash, user_id, expires_at) \
+         VALUES ($1, $2, now() + interval '1 day')",
+    )
+    .bind(token_hash)
+    .bind(user_id)
+    .execute(pool)
+    .await
+    .expect("failed to create test session");
+
+    (token, user_id)
 }
 
 async fn create_test_database(base_url: &str) -> String {

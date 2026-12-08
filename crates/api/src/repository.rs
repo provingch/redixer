@@ -10,32 +10,36 @@ const GENERATED_CODE_ATTEMPTS: usize = 5;
 
 pub async fn create_link(
     pool: &PgPool,
+    owner_id: i64,
     target_url: &str,
     alias: Option<&str>,
     expires_at: Option<DateTime<Utc>>,
 ) -> Result<Link, ApiError> {
     if let Some(alias) = alias {
-        return sqlx::query_as!(
-            Link,
+        let row = sqlx::query(
             r#"
-            INSERT INTO links (code, target_url, expires_at)
-            VALUES ($1, $2, $3)
+            INSERT INTO links (code, target_url, expires_at, owner_id)
+            VALUES ($1, $2, $3, $4)
             RETURNING id, code, target_url, created_at, expires_at, deleted_at
             "#,
-            alias,
-            target_url,
-            expires_at,
         )
+        .bind(alias)
+        .bind(target_url)
+        .bind(expires_at)
+        .bind(owner_id)
         .fetch_one(pool)
         .await
-        .map_err(map_insert_error);
+        .map_err(map_insert_error)?;
+
+        return Ok(link_from_row(&row));
     }
 
-    create_with_generated_code(pool, target_url, expires_at).await
+    create_with_generated_code(pool, owner_id, target_url, expires_at).await
 }
 
 async fn create_with_generated_code(
     pool: &PgPool,
+    owner_id: i64,
     target_url: &str,
     expires_at: Option<DateTime<Utc>>,
 ) -> Result<Link, ApiError> {
@@ -51,23 +55,23 @@ async fn create_with_generated_code(
             continue;
         }
 
-        let result = sqlx::query_as!(
-            Link,
+        let result = sqlx::query(
             r#"
-            INSERT INTO links (id, code, target_url, expires_at)
-            VALUES ($1, $2, $3, $4)
+            INSERT INTO links (id, code, target_url, expires_at, owner_id)
+            VALUES ($1, $2, $3, $4, $5)
             RETURNING id, code, target_url, created_at, expires_at, deleted_at
             "#,
-            id,
-            code,
-            target_url,
-            expires_at,
         )
+        .bind(id)
+        .bind(&code)
+        .bind(target_url)
+        .bind(expires_at)
+        .bind(owner_id)
         .fetch_one(pool)
         .await;
 
         match result {
-            Ok(link) => return Ok(link),
+            Ok(row) => return Ok(link_from_row(&row)),
             // A custom alias may already own this generated code.
             Err(error) if is_code_conflict(&error) => continue,
             Err(error) => return Err(error.into()),
@@ -78,18 +82,35 @@ async fn create_with_generated_code(
     Err(ApiError::Internal)
 }
 
-pub async fn find_link(pool: &PgPool, code: &str) -> Result<Option<Link>, sqlx::Error> {
-    sqlx::query_as!(
-        Link,
+fn link_from_row(row: &sqlx::postgres::PgRow) -> Link {
+    Link {
+        id: row.get("id"),
+        code: row.get("code"),
+        target_url: row.get("target_url"),
+        created_at: row.get("created_at"),
+        expires_at: row.get("expires_at"),
+        deleted_at: row.get("deleted_at"),
+    }
+}
+
+pub async fn find_link(
+    pool: &PgPool,
+    owner_id: i64,
+    code: &str,
+) -> Result<Option<Link>, sqlx::Error> {
+    let row = sqlx::query(
         r#"
         SELECT id, code, target_url, created_at, expires_at, deleted_at
         FROM links
-        WHERE code = $1 AND deleted_at IS NULL
+        WHERE code = $1 AND owner_id = $2 AND deleted_at IS NULL
         "#,
-        code,
     )
+    .bind(code)
+    .bind(owner_id)
     .fetch_optional(pool)
-    .await
+    .await?;
+
+    Ok(row.as_ref().map(link_from_row))
 }
 
 #[derive(Debug)]
@@ -115,16 +136,17 @@ pub async fn find_redirect(
     .await
 }
 
-/// Returns `true` when an active link was deleted.
-pub async fn soft_delete(pool: &PgPool, code: &str) -> Result<bool, sqlx::Error> {
-    let result = sqlx::query!(
+/// Returns `true` when an active link owned by `owner_id` was deleted.
+pub async fn soft_delete(pool: &PgPool, owner_id: i64, code: &str) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query(
         r#"
         UPDATE links
         SET deleted_at = now()
-        WHERE code = $1 AND deleted_at IS NULL
+        WHERE code = $1 AND owner_id = $2 AND deleted_at IS NULL
         "#,
-        code,
     )
+    .bind(code)
+    .bind(owner_id)
     .execute(pool)
     .await?;
 
@@ -212,7 +234,6 @@ fn is_code_conflict(error: &sqlx::Error) -> bool {
     )
 }
 
-/// Lists all active (non-deleted) links, newest first.
 /// A link together with its aggregated click counters.
 ///
 /// The list endpoint joins `link_stats` so the UI can show real click counts
@@ -223,7 +244,8 @@ pub struct LinkListItem {
     pub last_clicked_at: Option<DateTime<Utc>>,
 }
 
-pub async fn list_links(pool: &PgPool) -> Result<Vec<LinkListItem>, sqlx::Error> {
+/// Lists the given account's active (non-deleted) links, newest first.
+pub async fn list_links(pool: &PgPool, owner_id: i64) -> Result<Vec<LinkListItem>, sqlx::Error> {
     let rows = sqlx::query(
         r#"
         SELECT l.id, l.code, l.target_url, l.created_at, l.expires_at, l.deleted_at,
@@ -231,10 +253,11 @@ pub async fn list_links(pool: &PgPool) -> Result<Vec<LinkListItem>, sqlx::Error>
                s.last_clicked_at
         FROM links l
         LEFT JOIN link_stats s ON s.code = l.code
-        WHERE l.deleted_at IS NULL
+        WHERE l.deleted_at IS NULL AND l.owner_id = $1
         ORDER BY l.created_at DESC
         "#,
     )
+    .bind(owner_id)
     .fetch_all(pool)
     .await?;
 
@@ -254,4 +277,172 @@ pub async fn list_links(pool: &PgPool) -> Result<Vec<LinkListItem>, sqlx::Error>
         });
     }
     Ok(links)
+}
+
+/// A local or Google account.
+#[derive(Debug)]
+pub struct UserRecord {
+    pub id: i64,
+    pub username: String,
+    pub password_hash: Option<String>,
+    pub google_sub: Option<String>,
+}
+
+fn user_from_row(row: &sqlx::postgres::PgRow) -> UserRecord {
+    UserRecord {
+        id: row.get("id"),
+        username: row.get("username"),
+        password_hash: row.get("password_hash"),
+        google_sub: row.get("google_sub"),
+    }
+}
+
+pub async fn create_user(
+    pool: &PgPool,
+    username: &str,
+    password_hash: &str,
+) -> Result<UserRecord, ApiError> {
+    let result = sqlx::query(
+        r#"
+        INSERT INTO users (username, password_hash)
+        VALUES ($1, $2)
+        RETURNING id, username, password_hash, google_sub
+        "#,
+    )
+    .bind(username)
+    .bind(password_hash)
+    .fetch_one(pool)
+    .await;
+
+    match result {
+        Ok(row) => Ok(user_from_row(&row)),
+        Err(error) if is_unique_violation(&error, "users_username_unique") => {
+            Err(ApiError::Conflict("username is already taken".to_owned()))
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+pub async fn find_user_by_username(
+    pool: &PgPool,
+    username: &str,
+) -> Result<Option<UserRecord>, sqlx::Error> {
+    let row = sqlx::query(
+        r#"
+        SELECT id, username, password_hash, google_sub
+        FROM users
+        WHERE username = $1
+        "#,
+    )
+    .bind(username)
+    .fetch_optional(pool)
+    .await?;
+
+    Ok(row.as_ref().map(user_from_row))
+}
+
+/// Finds or creates the account for a verified Google identity.
+///
+/// If a local account already uses the same email, the Google identity is
+/// linked to it instead of creating a duplicate account.
+pub async fn upsert_google_user(
+    pool: &PgPool,
+    google_sub: &str,
+    email: Option<&str>,
+    base_username: &str,
+) -> Result<UserRecord, ApiError> {
+    if let Some(row) = sqlx::query(
+        r#"
+        SELECT id, username, password_hash, google_sub
+        FROM users
+        WHERE google_sub = $1
+        "#,
+    )
+    .bind(google_sub)
+    .fetch_optional(pool)
+    .await?
+    {
+        return Ok(user_from_row(&row));
+    }
+
+    if let Some(email) = email
+        && let Some(row) = sqlx::query(
+            r#"
+            SELECT id, username, password_hash, google_sub
+            FROM users
+            WHERE email = $1
+            "#,
+        )
+        .bind(email)
+        .fetch_optional(pool)
+        .await?
+    {
+        let existing_sub: Option<String> = row.get("google_sub");
+        if let Some(existing_sub) = existing_sub
+            && existing_sub != google_sub
+        {
+            return Err(ApiError::Conflict(
+                "email is already linked to another account".to_owned(),
+            ));
+        }
+
+        let id: i64 = row.get("id");
+        let updated = sqlx::query(
+            r#"
+            UPDATE users SET google_sub = $1
+            WHERE id = $2
+            RETURNING id, username, password_hash, google_sub
+            "#,
+        )
+        .bind(google_sub)
+        .bind(id)
+        .fetch_one(pool)
+        .await?;
+
+        return Ok(user_from_row(&updated));
+    }
+
+    for attempt in 0..20 {
+        let username = if attempt == 0 {
+            base_username.to_owned()
+        } else {
+            let suffix = format!("-{}", attempt + 1);
+            let trimmed: String = base_username.chars().take(32 - suffix.len()).collect();
+            format!("{trimmed}{suffix}")
+        };
+
+        let result = sqlx::query(
+            r#"
+            INSERT INTO users (username, email, google_sub)
+            VALUES ($1, $2, $3)
+            RETURNING id, username, password_hash, google_sub
+            "#,
+        )
+        .bind(&username)
+        .bind(email)
+        .bind(google_sub)
+        .fetch_one(pool)
+        .await;
+
+        match result {
+            Ok(row) => return Ok(user_from_row(&row)),
+            Err(error) if is_unique_violation(&error, "users_username_unique") => continue,
+            Err(error) if is_unique_violation(&error, "users_email_unique") => {
+                return Err(ApiError::Conflict(
+                    "email is already linked to another account".to_owned(),
+                ));
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+
+    Err(ApiError::Internal)
+}
+
+fn is_unique_violation(error: &sqlx::Error, constraint: &str) -> bool {
+    matches!(
+        error,
+        sqlx::Error::Database(database_error)
+            if database_error.constraint() == Some(constraint)
+    )
 }

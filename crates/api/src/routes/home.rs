@@ -1,14 +1,11 @@
 use axum::response::Html;
 
-/// Sirve el frontend HTML mejorado con sistema de cuentas y mejoras visuales.
+/// Serves the frontend from `crates/api/public/index.html`, embedded at compile
+/// time.
 ///
-/// El HTML se lee en tiempo de compilación desde `crates/api/public/index.html`.
-/// Incluye:
-/// - Autenticación con API key (`X-Api-Key`)
-/// - Formulario de creación de enlaces
-/// - Listado de enlaces creados con su estado (activo/expirado)
-/// - Panel de estadísticas de clicks por enlace
-/// - Diseño responsivo con modo claro/oscuro
+/// It includes username/password and Google sign-in, link creation, a per-account
+/// list with status (active/expired), per-link click stats, and a responsive
+/// light/dark theme.
 const HOME: &str = include_str!("../../public/index.html");
 
 pub async fn home() -> Html<&'static str> {

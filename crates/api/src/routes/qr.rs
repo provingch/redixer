@@ -20,6 +20,7 @@ use qrencode::QrCode;
 use serde::Serialize;
 use thiserror::Error;
 
+use crate::auth::CurrentUser;
 use crate::error::ApiError;
 use crate::repository;
 use crate::state::AppState;
@@ -59,12 +60,13 @@ pub enum QrError {
     CodeGeneration,
 }
 
-/// Async: looks up the link in the database.
+/// Async: looks up a link owned by the current user.
 async fn resolve_link(
     state: &AppState,
+    user_id: i64,
     code: &str,
-) -> Result<repository::RedirectTarget, ApiError> {
-    repository::find_redirect(&state.pool, code)
+) -> Result<redixer_core::Link, ApiError> {
+    repository::find_link(&state.pool, user_id, code)
         .await?
         .ok_or(ApiError::NotFound)
 }
@@ -90,9 +92,10 @@ fn generate_qr_svg(data: &str) -> Result<String, QrError> {
 /// returns the appropriate `ApiError`.
 pub async fn qr_code(
     State(state): State<AppState>,
+    user: CurrentUser,
     Path(code): Path<String>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let target = resolve_link(&state, &code).await?;
+    let target = resolve_link(&state, user.id, &code).await?;
 
     if target
         .expires_at

@@ -18,6 +18,11 @@ services:
       REDIXER_RATE_LIMIT_REFILL_PER_SECOND: "0.5"
       REDIXER_CLICK_STREAM_KEY: redixer:clicks
       REDIXER_CLICK_STREAM_MAX_LEN: "100000"
+      REDIXER_SESSION_TTL_SECONDS: ${SESSION_TTL_SECONDS:-2592000}
+      # Empty values disable Google sign-in. Set all three to enable it.
+      REDIXER_GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      REDIXER_GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      REDIXER_GOOGLE_REDIRECT_URL: ${GOOGLE_REDIRECT_URL:-}
       RUST_LOG: info,redixer_api=debug
     ports:
       # Bind to loopback and let a reverse proxy (nginx/Caddy) terminate TLS.

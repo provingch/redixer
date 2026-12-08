@@ -125,12 +125,13 @@ async fn rejects_invalid_and_internal_urls() {
 async fn returns_gone_for_expired_links() {
     let app = TestApp::spawn().await;
 
-    sqlx::query!(
+    sqlx::query(
         r#"
-        INSERT INTO links (code, target_url, expires_at)
-        VALUES ('expired', 'https://example.com', now() - interval '1 minute')
-        "#
+        INSERT INTO links (code, target_url, expires_at, owner_id)
+        VALUES ('expired', 'https://example.com', now() - interval '1 minute', $1)
+        "#,
     )
+    .bind(app.user_id)
     .execute(&app.pool)
     .await
     .expect("failed to insert expired link");
@@ -155,12 +156,13 @@ async fn retries_when_a_generated_code_is_already_an_alias() {
 
     // The first generated code is "100000" (sequence starts at 62^5).
     // Inserting it as an alias with an explicit, unrelated id forces a retry.
-    sqlx::query!(
+    sqlx::query(
         r#"
-        INSERT INTO links (id, code, target_url)
-        VALUES (1, '100000', 'https://example.com/alias')
-        "#
+        INSERT INTO links (id, code, target_url, owner_id)
+        VALUES (1, '100000', 'https://example.com/alias', $1)
+        "#,
     )
+    .bind(app.user_id)
     .execute(&app.pool)
     .await
     .expect("failed to insert conflicting alias");

@@ -19,6 +19,10 @@ pub enum ApiError {
     Gone,
     #[error("rate limit exceeded")]
     RateLimited { retry_after_seconds: u64 },
+    #[error("authentication required")]
+    Unauthorized,
+    #[error("invalid username or password")]
+    InvalidCredentials,
     #[error(transparent)]
     Database(#[from] sqlx::Error),
     #[error("internal server error")]
@@ -50,6 +54,14 @@ impl IntoResponse for ApiError {
                     .insert(header::RETRY_AFTER, retry_after);
                 return response;
             }
+            Self::Unauthorized => (
+                StatusCode::UNAUTHORIZED,
+                "authentication required".to_owned(),
+            ),
+            Self::InvalidCredentials => (
+                StatusCode::UNAUTHORIZED,
+                "invalid username or password".to_owned(),
+            ),
             Self::Database(error) => {
                 tracing::error!(error = %error, "database error");
                 (
