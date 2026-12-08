@@ -300,7 +300,7 @@ $("#af").onsubmit=async e=>{
   if(!key||!key.startsWith("redixer-"))return $("#er").textContent="La API Key debe empezar con 'redixer-'";
   try{
     apiKey=key;
-    st.set("rdx:key",key);
+    localStorage.setItem("rdx:key",key);
     links=await api.load(key);
     $("#auth").hidden=true;
     $("#app").hidden=false;
@@ -313,10 +313,10 @@ $("#af").onsubmit=async e=>{
 $("#gg").onclick=async()=>{
   const key=prompt("Ingresá tu API Key (ej: redixer-XXXXXXXXXXXXXXXX)");
   if(!key||!key.startsWith("redixer-"))return;
-  try{apiKey=key;st.set("rdx:key",key);links=await api.load(key);$("#auth").hidden=true;$("#app").hidden=false;$("#who").textContent=key;render();toast("Conectado")}catch(err){$("#er").textContent=err.message||"Error conectando"}
+  try{apiKey=key;localStorage.setItem("rdx:key",key);links=await api.load(key);$("#auth").hidden=true;$("#app").hidden=false;$("#who").textContent=key;render();toast("Conectado")}catch(err){$("#er").textContent=err.message||"Error conectando"}
 };
-$("#lo").onclick=()=>{apiKey=null;st.del("rdx:key");links=[];closeDr();$("#app").hidden=true;$("#auth").hidden=false;$("#em").value="";$("#pw").value="";setMode("in")};
-$("#th").onclick=()=>{const d=document.documentElement,dark=d.dataset.theme?d.dataset.theme=="dark":matchMedia("(prefers-color-scheme:dark)").matches;d.dataset.theme=dark?"light":"dark";st.set("rdx:t",d.dataset.theme)};
+$("#lo").onclick=()=>{apiKey=null;localStorage.removeItem("rdx:key");links=[];closeDr();$("#app").hidden=true;$("#auth").hidden=false;$("#em").value="";$("#pw").value="";setMode("in")};
+$("#th").onclick=()=>{const d=document.documentElement,dark=d.dataset.theme?d.dataset.theme=="dark":matchMedia("(prefers-color-scheme:dark)").matches;d.dataset.theme=dark?"light":"dark";localStorage.setItem("rdx:t",d.dataset.theme)};
 
 /* ---- crear ---- */
 $("#ma").oninput=()=>$("#pv").textContent=$("#ma").value.trim()||"tu-alias";
@@ -388,8 +388,8 @@ $("#dr").onclick=e=>{const b=e.target.closest("[data-d]");if(!b)return;const l=l
 
 /* ---- inicio ---- */
 (()=>{
-  const t=st.get("rdx:t");if(t)document.documentElement.dataset.theme=t;
-  const key=st.get("rdx:key");if(key){apiKey=key;$("#em").value=key;links=[];$("#auth").hidden=true;$("#app").hidden=false;$("#who").textContent=key;api.load(key).then(l=>{links=l;render();toast("Conectado")}).catch(()=>{$("#er").textContent="Error cargando enlaces";})}
+  const t=localStorage.getItem("rdx:t");if(t)document.documentElement.dataset.theme=t;
+  const key=localStorage.getItem("rdx:key");if(key){apiKey=key;$("#em").value=key;links=[];$("#auth").hidden=true;$("#app").hidden=false;$("#who").textContent=key;api.load(key).then(l=>{links=l;render();toast("Conectado")}).catch(()=>{$("#er").textContent="Error cargando enlaces";})}
 })();
 </script>
 </body>
