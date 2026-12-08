@@ -137,7 +137,7 @@ impl TestApp {
             worker_claim_idle_ms: 60_000,
         };
 
-        let router = build_router(pool.clone(), config, redis.clone());
+        let router = build_router(pool.clone(), config, redis.clone(), None);
 
         Self {
             router,
@@ -303,5 +303,9 @@ impl TestResponse {
 
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers.get(name).and_then(|value| value.to_str().ok())
+    }
+
+    pub fn text(&self) -> String {
+        String::from_utf8_lossy(&self.body).into_owned()
     }
 }

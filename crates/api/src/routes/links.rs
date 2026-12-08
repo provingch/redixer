@@ -27,6 +27,8 @@ pub struct LinkResponse {
     target_url: String,
     created_at: DateTime<Utc>,
     expires_at: Option<DateTime<Utc>>,
+    total_clicks: i64,
+    last_clicked_at: Option<DateTime<Utc>>,
 }
 
 impl LinkResponse {
@@ -37,6 +39,16 @@ impl LinkResponse {
             target_url: link.target_url.clone(),
             created_at: link.created_at,
             expires_at: link.expires_at,
+            total_clicks: 0,
+            last_clicked_at: None,
+        }
+    }
+
+    fn from_item(item: &repository::LinkListItem, config: &Config) -> Self {
+        Self {
+            total_clicks: item.total_clicks,
+            last_clicked_at: item.last_clicked_at,
+            ..Self::from_link(&item.link, config)
         }
     }
 }
@@ -115,7 +127,7 @@ pub async fn list_links(
     let config = state.config.clone();
     let links_response: Vec<LinkResponse> = links
         .into_iter()
-        .map(|l| LinkResponse::from_link(&l, &config))
+        .map(|item| LinkResponse::from_item(&item, &config))
         .collect();
 
     Ok((StatusCode::OK, Json(links_response)))

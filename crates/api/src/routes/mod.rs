@@ -16,7 +16,10 @@ use crate::state::AppState;
 const FAVICON_SVG: &str = include_str!("../../public/favicon.svg");
 
 async fn favicon() -> impl axum::response::IntoResponse {
-    ([(axum::http::header::CONTENT_TYPE, "image/svg+xml")], FAVICON_SVG)
+    (
+        [(axum::http::header::CONTENT_TYPE, "image/svg+xml")],
+        FAVICON_SVG,
+    )
 }
 
 pub fn router(state: AppState) -> Router {

@@ -6,6 +6,7 @@
 <meta name="claude:search" content="Acortador de URLs llamado Redixer con inicio de sesión. Cada usuario ve solo sus enlaces cortos, copia, pausa, vence o elimina enlaces y mira estadísticas de clicks por día, origen y dispositivo. Opciones por enlace: etiquetas, límite de clicks, UTM, código QR y exportar CSV. Diseño oscuro y claro con degradado coral a naranja, parecido a Bitly o Dub.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="icon" type="image/svg+xml" href="/favicon.ico">
+<link rel="preconnect" href="https://fonts.googleapis.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap">
 <style>
 :root{--bg:#F5F6F8;--sf:#fff;--sf2:#EEF0F3;--ln:#E0E4EA;--tx:#161B22;--mu:#5B6573;--ac:#E8452C;--g:linear-gradient(135deg,#FF4D4D,#FF9A3C);--ok:#1A7F37;--wa:#9A6700;--er:#CF222E;--sh:0 8px 30px rgba(22,27,34,.08);--sans:Inter,"Segoe UI",Helvetica,Arial,sans-serif;--mono:"JetBrains Mono",Menlo,Consolas,monospace;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
@@ -166,7 +167,7 @@ main{max-width:1040px}
 <symbol id="i-theme" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3v18" /><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></symbol>
 </defs></svg>
 
-<section id="auth" hidden>
+<section id="auth">
   <div class="hero"><svg class="bigarrow" viewBox="0 0 128 128" aria-hidden="true"><path pathLength="1" d="M44 40V92"/><path pathLength="1" d="M44 66C44 50 56 40 74 40H90"/><path pathLength="1" d="M80 26L94 40L80 54"/></svg>
     <svg class="logo" role="img" aria-label="redixer"><use href="#logo"/></svg>
     <div>
@@ -268,6 +269,10 @@ const api={
     const res=await fetch(`${API_BASE}/api/links/${code}/stats`,{headers:{"X-Api-Key":key}});
     if(!res.ok)return {total_clicks:0,last_clicked_at:null};
     return await res.json();
+  },
+  async remove(key,code){
+    const res=await fetch(`${API_BASE}/api/links/${code}`,{method:"DELETE",headers:{"X-Api-Key":key}});
+    if(!res.ok&&res.status!=404)throw new Error(`HTTP ${res.status}`);
   }
 };
 
@@ -276,7 +281,7 @@ function toLink(l){
     code:l.code,
     url:l.target_url,
     created:Date.parse(l.created_at),
-    expires_at:l.expires_at?Date.parse(l.expires_at):null,
+    exp:l.expires_at?Date.parse(l.expires_at):null,
     paused:false,tag:"",max:0,fb:"",
     daily:Array(14).fill(0),last:l.last_clicked_at?Date.parse(l.last_clicked_at):null,
     ref:[0,0,0,0],dev:[0,0,0],
@@ -284,7 +289,7 @@ function toLink(l){
   };
 }
 const total=l=>l.total_clicks||0;
-const status=l=>l.expires_at&&l.expires_at<Date.now()?"expired":"active";
+const status=l=>l.exp&&l.exp<Date.now()?"expired":"active";
 function ago(t){if(!t)return"Sin clicks";const m=(Date.now()-t)/6e4;return m<2?"hace un momento":m<60?`hace ${m|0} min`:m<1440?`hace ${m/60|0} h`:`hace ${m/1440|0} d`}
 function left(t){const d=(t-Date.now())/DAY;return d<0?"Venció":d<1?"Vence hoy":`Vence en ${Math.ceil(d)} d`}
 function toast(m){const t=$("#toast");t.textContent=m;t.hidden=false;clearTimeout(tt);tt=setTimeout(()=>t.hidden=true,2000)}
@@ -293,7 +298,7 @@ function spark(a,w,h){const m=Math.max(1,...a),p=a.map((v,i)=>`${(i*w/13).toFixe
 
 /* ---- auth ---- */
 let mode="in";
-function setMode(m){mode=m;$("#t-in").setAttribute("aria-selected",m=="in");$("#t-up").setAttribute("aria-selected",m=="up");$("#fn").hidden=true;$("#sb").textContent=m=="in"?"Conectar":"Crear cuenta";$("#pw").placeholder=m=="in"?"no requerida aún":"no requerida aún";$("#er").textContent=""}
+function setMode(m){mode=m;$("#t-in").setAttribute("aria-selected",m=="in");$("#t-up").setAttribute("aria-selected",m=="up");$("#sb").textContent=m=="in"?"Conectar":"Crear cuenta";$("#pw").placeholder=m=="in"?"no requerida aún":"no requerida aún";$("#er").textContent=""}
 $("#t-in").onclick=()=>setMode("in");$("#t-up").onclick=()=>setMode("up");
 $("#af").onsubmit=async e=>{
   e.preventDefault();
@@ -356,7 +361,7 @@ $("#csv").onclick=()=>dl("redixer-enlaces.csv",["codigo,destino,etiqueta,estado,
 $("#sg").onclick=e=>{const b=e.target.closest("button");if(b){filter=b.dataset.f;render()}};
 $("#ls").onclick=e=>{const a=e.target.closest("[data-act]");if(!a)return;const c=a.closest("[data-c]").dataset.c,l=links.find(x=>x.code==c);
   if(a.dataset.act=="tag"){$("#q").value=l.tag;render();return}if(a.dataset.act=="copy")copy(c);else if(a.dataset.act=="stats"){open=c;drawer();$("#dr").hidden=$("#veil").hidden=false;$("#dr .ib").focus()}
-  else if(a.dataset.act=="go"&&status(l)=="active"){hit(l);api.save();setTimeout(render,50)}};
+  else if(a.dataset.act=="go"&&status(l)=="active"){hit(l)}};
 function hit(l){/* click counted server-side on redirect */};
 
 /* ---- estadísticas y opciones ---- */
@@ -372,25 +377,28 @@ async function drawer(){
   <div class="sec"><h4>Código QR</h4><div style="display:flex;gap:14px;align-items:center"><div id="qr" style="width:112px;height:112px;background:#fff;padding:6px;border-radius:10px"></div><button class="btn sm" data-d="qr">Descargar QR</button></div></div>
   <div class="sec"><h4>Opciones</h4><div class="ol">
    <div><label for="de">Destino</label><div style="display:flex;gap:8px"><input id="de" value="${esc(l.url)}"><button class="btn" data-d="url">Guardar</button></div></div>
-   <div><label for="dx">Vencimiento</label><select id="dx"><option value="keep">${l.expires_at?left(l.expires_at):"Sin vencimiento"} (sin cambios)</option><option value="0">Quitar vencimiento</option><option value="1">En 1 día</option><option value="7">En 7 días</option><option value="30">En 30 días</option></select></div>
+   <div><label for="dx">Vencimiento</label><select id="dx"><option value="keep">${l.exp?left(l.exp):"Sin vencimiento"} (sin cambios)</option><option value="0">Quitar vencimiento</option><option value="1">En 1 día</option><option value="7">En 7 días</option><option value="30">En 30 días</option></select></div>
    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-d="copy">${ic("copy")}Copiar</button><button class="btn" data-d="pause">${l.paused?"Activar":"Pausar"}</button><button class="btn dng" data-d="del">Eliminar</button></div>
    <p class="err" id="de2" style="margin:0;min-height:0"></p></div></div>`;qrDraw(l)}
 function qrDraw(l){try{const q=qrcode(0,"M");q.addData(`https://${HOST}/${l.code}`);q.make();$("#qr").innerHTML=q.createSvgTag({cellSize:4,margin:0,scalable:true})}catch(e){$("#qr").textContent="QR no disponible"}}
 function dl(n,t,m){try{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([t],{type:m}));a.download=n;a.click()}catch(e){toast("No se pudo descargar")}}
 function closeDr(){open=null;$("#dr").hidden=$("#veil").hidden=true}
 $("#veil").onclick=closeDr;document.addEventListener("keydown",e=>{if(e.key=="Escape"&&open)closeDr()});
-$("#dr").onchange=e=>{if(e.target.id!="dx"||e.target.value=="keep")return;const l=links.find(x=>x.code==open),d=+e.target.value;l.exp=d?Date.now()+d*DAY:null;api.save();render();toast("Vencimiento actualizado")};
-$("#dr").onclick=e=>{const b=e.target.closest("[data-d]");if(!b)return;const l=links.find(x=>x.code==open),k=b.dataset.d;
+$("#dr").onchange=e=>{if(e.target.id!="dx"||e.target.value=="keep")return;const l=links.find(x=>x.code==open),d=+e.target.value;l.exp=d?Date.now()+d*DAY:null;render();toast("Vencimiento actualizado")};
+$("#dr").onclick=async e=>{const b=e.target.closest("[data-d]");if(!b)return;const l=links.find(x=>x.code==open),k=b.dataset.d;
   if(k=="close")closeDr();else if(k=="copy")copy(l.code);
   else if(k=="pause"){l.paused=!l.paused;render();toast(l.paused?"Enlace pausado":"Enlace activado")}
   else if(k=="url"){let u=$("#de").value.trim();if(!/^https?:\/\//i.test(u))u="https://"+u;try{new URL(u)}catch(_){return $("#de2").textContent="Pegá una URL válida."}l.url=u;render();toast("Destino guardado")}  
   else if(k=="qr"){const q=qrcode(0,"M");q.addData(`https://${HOST}/${l.code}`);q.make();dl(`qr-${l.code}.svg`,q.createSvgTag({cellSize:10,margin:2}),"image/svg+xml")}
-  else if(k=="del"){if(b.dataset.s!="1"){b.dataset.s="1";b.textContent="Confirmar eliminación";return}links=links.filter(x=>x!=l);closeDr();render();toast("Enlace eliminado")}};
+  else if(k=="del"){if(b.dataset.s!="1"){b.dataset.s="1";b.textContent="Confirmar eliminación";return}try{await api.remove(apiKey,l.code)}catch(err){return $("#de2").textContent=err.message||"No se pudo eliminar"}links=links.filter(x=>x!=l);closeDr();render();toast("Enlace eliminado")}};
 
 /* ---- inicio ---- */
 (()=>{
   const t=localStorage.getItem("rdx:t");if(t)document.documentElement.dataset.theme=t;
-  const key=localStorage.getItem("rdx:key");if(key){apiKey=key;$("#em").value=key;links=[];$("#auth").hidden=true;$("#app").hidden=false;$("#who").textContent=key;api.load(key).then(l=>{links=l;render();toast("Conectado")}).catch(()=>{$("#er").textContent="Error cargando enlaces";})}
+  const key=localStorage.getItem("rdx:key");
+  if(!key){setMode("in");return}
+  apiKey=key;$("#em").value=key;$("#auth").hidden=true;$("#app").hidden=false;$("#who").textContent=key;
+  api.load(key).then(l=>{links=l;render()}).catch(()=>{localStorage.removeItem("rdx:key");apiKey=null;$("#app").hidden=true;$("#auth").hidden=false;setMode("in");$("#er").textContent="No se pudo conectar. Revisá tu API Key."})
 })();
 </script>
 </body>

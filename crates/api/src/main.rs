@@ -50,12 +50,7 @@ async fn main() -> anyhow::Result<()> {
         }
     };
 
-    let app = build_router(
-        pool.clone(),
-        config.clone(),
-        redis,
-        Some(metrics_handle),
-    );
+    let app = build_router(pool.clone(), config.clone(), redis, Some(metrics_handle));
     let listener = TcpListener::bind(config.bind_addr)
         .await
         .context("failed to bind HTTP listener")?;

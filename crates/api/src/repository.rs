@@ -213,13 +213,26 @@ fn is_code_conflict(error: &sqlx::Error) -> bool {
 }
 
 /// Lists all active (non-deleted) links, newest first.
-pub async fn list_links(pool: &PgPool) -> Result<Vec<Link>, sqlx::Error> {
+/// A link together with its aggregated click counters.
+///
+/// The list endpoint joins `link_stats` so the UI can show real click counts
+/// without issuing one stats request per link.
+pub struct LinkListItem {
+    pub link: Link,
+    pub total_clicks: i64,
+    pub last_clicked_at: Option<DateTime<Utc>>,
+}
+
+pub async fn list_links(pool: &PgPool) -> Result<Vec<LinkListItem>, sqlx::Error> {
     let rows = sqlx::query(
         r#"
-        SELECT id, code, target_url, created_at, expires_at, deleted_at
-        FROM links
-        WHERE deleted_at IS NULL
-        ORDER BY created_at DESC
+        SELECT l.id, l.code, l.target_url, l.created_at, l.expires_at, l.deleted_at,
+               COALESCE(s.total_clicks, 0) AS total_clicks,
+               s.last_clicked_at
+        FROM links l
+        LEFT JOIN link_stats s ON s.code = l.code
+        WHERE l.deleted_at IS NULL
+        ORDER BY l.created_at DESC
         "#,
     )
     .fetch_all(pool)
@@ -227,13 +240,17 @@ pub async fn list_links(pool: &PgPool) -> Result<Vec<Link>, sqlx::Error> {
 
     let mut links = Vec::with_capacity(rows.len());
     for row in rows {
-        links.push(Link {
-            id: row.get("id"),
-            code: row.get("code"),
-            target_url: row.get("target_url"),
-            created_at: row.get("created_at"),
-            expires_at: row.get("expires_at"),
-            deleted_at: row.get("deleted_at"),
+        links.push(LinkListItem {
+            link: Link {
+                id: row.get("id"),
+                code: row.get("code"),
+                target_url: row.get("target_url"),
+                created_at: row.get("created_at"),
+                expires_at: row.get("expires_at"),
+                deleted_at: row.get("deleted_at"),
+            },
+            total_clicks: row.get("total_clicks"),
+            last_clicked_at: row.get("last_clicked_at"),
         });
     }
     Ok(links)
