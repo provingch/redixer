@@ -2,6 +2,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use redixer_core::Link;
 use redixer_core::short_code::{encode_base62, is_reserved_alias};
 use sqlx::PgPool;
+use sqlx::Row;
 
 use crate::error::ApiError;
 
@@ -209,4 +210,31 @@ fn is_code_conflict(error: &sqlx::Error) -> bool {
         sqlx::Error::Database(database_error)
             if database_error.constraint() == Some("links_code_unique")
     )
+}
+
+/// Lists all active (non-deleted) links, newest first.
+pub async fn list_links(pool: &PgPool) -> Result<Vec<Link>, sqlx::Error> {
+    let rows = sqlx::query(
+        r#"
+        SELECT id, code, target_url, created_at, expires_at, deleted_at
+        FROM links
+        WHERE deleted_at IS NULL
+        ORDER BY created_at DESC
+        "#,
+    )
+    .fetch_all(pool)
+    .await?;
+
+    let mut links = Vec::with_capacity(rows.len());
+    for row in rows {
+        links.push(Link {
+            id: row.get("id"),
+            code: row.get("code"),
+            target_url: row.get("target_url"),
+            created_at: row.get("created_at"),
+            expires_at: row.get("expires_at"),
+            deleted_at: row.get("deleted_at"),
+        });
+    }
+    Ok(links)
 }

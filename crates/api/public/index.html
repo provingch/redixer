@@ -186,11 +186,10 @@ main{max-width:1040px}
       <button type="button" class="btn gb" id="gg"><svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>Continuar con Google</button>
       <div class="or">o con correo</div>
       <form id="af" novalidate>
-        <div class="f" id="fn" hidden><label for="nm">Nombre</label><input id="nm" autocomplete="name" placeholder="Tu nombre"></div>
-        <div class="f"><label for="em">Correo</label><input id="em" type="email" autocomplete="email" placeholder="vos@correo.com"></div>
-        <div class="f"><label for="pw">Contraseña</label><input id="pw" type="password" autocomplete="current-password" placeholder="Mínimo 6 caracteres"></div>
+        <div class="f"><label for="em">API Key</label><input id="em" type="text" placeholder="redixer-XXXXXXXXXXXXXXXX" autocomplete="off"></div>
+        <div class="f"><label for="pw">(opcional) Contraseña</label><input id="pw" type="password" placeholder="no requerida aún"></div>
         <p class="err" id="er" role="alert"></p>
-        <button class="btn pri" style="width:100%;justify-content:center" id="sb">Entrar</button>
+        <button class="btn pri" style="width:100%;justify-content:center" id="sb">Conectar</button>
       </form>
       <p class="note">Versión de prueba: los usuarios y enlaces se guardan solo en este navegador. Al conectar la API, el login y los enlaces pasan a ser del servidor.</p>
     </div>
@@ -239,25 +238,52 @@ main{max-width:1040px}
 
 <script>
 const HOST="redixer.zapto.org",$=s=>document.querySelector(s),DAY=864e5;
-const mem={},st={get(k){try{return localStorage.getItem(k)}catch(e){return mem[k]??null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){mem[k]=v}},del(k){try{localStorage.removeItem(k)}catch(e){delete mem[k]}}};
+const API_BASE=`https://${HOST}`;
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const ic=n=>`<svg class="ic"><use href="#i-${n}"/></svg>`;
 const SL={active:"Activo",paused:"Pausado",expired:"Expirado"};
 const REF=["Directo","WhatsApp","Instagram","Google"],DEV=["Móvil","Escritorio","Tablet"];
-let user=null,links=[],filter="all",open=null,tt;
+let apiKey=null,links=[],filter="all",open=null,tt;
 
-/* ---- capa de datos: reemplazar por fetch a la API cuando exista ---- */
 const api={
-  load:e=>{const r=st.get("rdx:l:"+e);return r?JSON.parse(r):seed(e)},
-  save:()=>st.set("rdx:l:"+user.email,JSON.stringify(links))
+  async load(key){
+    const res=await fetch(`${API_BASE}/api/links`,{headers:{"X-Api-Key":key}});
+    if(!res.ok)return [];
+    return await res.json();
+  },
+  async create(key,payload){
+    const res=await fetch(`${API_BASE}/api/links`,{
+      method:"POST",
+      headers:{"Content-Type":"application/json","X-Api-Key":key},
+      body:JSON.stringify(payload)
+    });
+    if(!res.ok){
+      const err=await res.json().catch(()=>({}));
+      throw new Error(err.error||`HTTP ${res.status}`);
+    }
+    return await res.json();
+  },
+  async stats(key,code){
+    const res=await fetch(`${API_BASE}/api/links/${code}/stats`,{headers:{"X-Api-Key":key}});
+    if(!res.ok)return {total_clicks:0,last_clicked_at:null};
+    return await res.json();
+  }
 };
-function rnd(s){let x=0;for(const c of s)x=(x*31+c.charCodeAt(0))>>>0;return()=>(x=(x*1664525+1013904223)>>>0)/4294967296}
-function mk(code,url,age,base,o={}){const r=rnd(code),daily=Array.from({length:14},(_,i)=>Math.round(base*(.3+r()*1.2)*(.4+i/13))),t=daily.reduce((a,b)=>a+b,0);
-  const sp=(w,n)=>w.map((x,i)=>i<w.length-1?Math.round(n*x):0).map((v,i,a)=>i<a.length-1?v:n-a.slice(0,-1).reduce((p,q)=>p+q,0));
-  return{code,url,created:Date.now()-age*DAY,exp:o.exp||null,paused:!!o.paused,tag:o.tag||"",max:o.max||0,fb:"",daily,last:t?Date.now()-r()*36e5*40:null,ref:sp([.38,.32,.2,.1],t),dev:sp([.68,.27,.05],t)}}
-function seed(){return[mk("verano","https://mitienda.com.py/colecciones/verano-2027/camisetas?utm_source=instagram",12,14,{tag:"Instagram"}),mk("menu-hoy","https://pipirisnice.example/menu/almuerzo-ejecutivo",9,6,{tag:"Menú"}),mk("x7Kd2P","https://docs.google.com/forms/d/e/1FAIpQLSd-ejemplo/viewform",5,9,{exp:Date.now()+2*DAY,tag:"Formularios",max:200}),mk("promo","https://mitienda.com.py/promo-navidad",30,3,{exp:Date.now()-3*DAY,tag:"Navidad"}),mk("charla","https://youtu.be/ejemplo-charla-ctn",20,2,{paused:true,tag:"Charlas"})]}
-const total=l=>l.daily.reduce((a,b)=>a+b,0);
-const status=l=>l.paused?"paused":l.exp&&l.exp<Date.now()||l.max&&total(l)>=l.max?"expired":"active";
+
+function toLink(l){
+  return{
+    code:l.code,
+    url:l.target_url,
+    created:Date.parse(l.created_at),
+    expires_at:l.expires_at?Date.parse(l.expires_at):null,
+    paused:false,tag:"",max:0,fb:"",
+    daily:Array(14).fill(0),last:l.last_clicked_at?Date.parse(l.last_clicked_at):null,
+    ref:[0,0,0,0],dev:[0,0,0],
+    total_clicks:l.total_clicks||0
+  };
+}
+const total=l=>l.total_clicks||0;
+const status=l=>l.expires_at&&l.expires_at<Date.now()?"expired":"active";
 function ago(t){if(!t)return"Sin clicks";const m=(Date.now()-t)/6e4;return m<2?"hace un momento":m<60?`hace ${m|0} min`:m<1440?`hace ${m/60|0} h`:`hace ${m/1440|0} d`}
 function left(t){const d=(t-Date.now())/DAY;return d<0?"Venció":d<1?"Vence hoy":`Vence en ${Math.ceil(d)} d`}
 function toast(m){const t=$("#toast");t.textContent=m;t.hidden=false;clearTimeout(tt);tt=setTimeout(()=>t.hidden=true,2000)}
@@ -266,36 +292,59 @@ function spark(a,w,h){const m=Math.max(1,...a),p=a.map((v,i)=>`${(i*w/13).toFixe
 
 /* ---- auth ---- */
 let mode="in";
-function setMode(m){mode=m;$("#t-in").setAttribute("aria-selected",m=="in");$("#t-up").setAttribute("aria-selected",m=="up");$("#fn").hidden=m=="in";$("#sb").textContent=m=="in"?"Entrar":"Crear cuenta";$("#pw").autocomplete=m=="in"?"current-password":"new-password";$("#er").textContent=""}
+function setMode(m){mode=m;$("#t-in").setAttribute("aria-selected",m=="in");$("#t-up").setAttribute("aria-selected",m=="up");$("#fn").hidden=true;$("#sb").textContent=m=="in"?"Conectar":"Crear cuenta";$("#pw").placeholder=m=="in"?"no requerida aún":"no requerida aún";$("#er").textContent=""}
 $("#t-in").onclick=()=>setMode("in");$("#t-up").onclick=()=>setMode("up");
-$("#af").onsubmit=e=>{e.preventDefault();const em=$("#em").value.trim().toLowerCase(),pw=$("#pw").value;
-  if(!/^\S+@\S+\.\S+$/.test(em))return $("#er").textContent="Escribí un correo válido.";
-  if(pw.length<6)return $("#er").textContent="La contraseña necesita al menos 6 caracteres.";
-  const name=$("#nm").value.trim()||em.split("@")[0];login({email:em,name})};
-function login(u){user=u;st.set("rdx:u",JSON.stringify(u));links=api.load(u.email);$("#auth").hidden=true;$("#app").hidden=false;$("#who").textContent=u.email;render()}
-/* Google: en la versión real, acá se abre Google Identity Services, se recibe el ID token
-   y se envía al backend (POST /auth/google) que lo verifica y devuelve la sesión. */
-$("#gg").onclick=()=>login({email:"cuenta.google@gmail.com",name:"Cuenta de Google"});
-$("#lo").onclick=()=>{st.del("rdx:u");user=null;closeDr();$("#app").hidden=true;$("#auth").hidden=false;$("#pw").value="";setMode("in")};
+$("#af").onsubmit=async e=>{
+  e.preventDefault();
+  const key=$("#em").value.trim();
+  if(!key||!key.startsWith("redixer-"))return $("#er").textContent="La API Key debe empezar con 'redixer-'";
+  try{
+    apiKey=key;
+    st.set("rdx:key",key);
+    links=await api.load(key);
+    $("#auth").hidden=true;
+    $("#app").hidden=false;
+    $("#who").textContent=key;
+    render();
+  }catch(err){
+    $("#er").textContent=err.message||"Error conectando";
+  }
+};
+$("#gg").onclick=async()=>{
+  const key=prompt("Ingresá tu API Key (ej: redixer-XXXXXXXXXXXXXXXX)");
+  if(!key||!key.startsWith("redixer-"))return;
+  try{apiKey=key;st.set("rdx:key",key);links=await api.load(key);$("#auth").hidden=true;$("#app").hidden=false;$("#who").textContent=key;render();toast("Conectado")}catch(err){$("#er").textContent=err.message||"Error conectando"}
+};
+$("#lo").onclick=()=>{apiKey=null;st.del("rdx:key");links=[];closeDr();$("#app").hidden=true;$("#auth").hidden=false;$("#em").value="";$("#pw").value="";setMode("in")};
 $("#th").onclick=()=>{const d=document.documentElement,dark=d.dataset.theme?d.dataset.theme=="dark":matchMedia("(prefers-color-scheme:dark)").matches;d.dataset.theme=dark?"light":"dark";st.set("rdx:t",d.dataset.theme)};
 
 /* ---- crear ---- */
 $("#ma").oninput=()=>$("#pv").textContent=$("#ma").value.trim()||"tu-alias";
 $("#tg").onclick=()=>{const o=$("#op"),s=o.hidden;o.hidden=!s;$("#tg").setAttribute("aria-expanded",s);$("#tg").textContent=s?"Ocultar opciones":"Mostrar opciones"};
-$("#mf").onsubmit=e=>{e.preventDefault();const er=$("#me2");er.textContent="";$("#rs").hidden=true;
+$("#mf").onsubmit=async e=>{
+  e.preventDefault();
+  const er=$("#me2");er.textContent="";$("#rs").hidden=true;
   let url=$("#mu").value.trim();if(url&&!/^https?:\/\//i.test(url))url="https://"+url;
   try{if(!url||!new URL(url).hostname.includes("."))throw 0}catch(_){return er.textContent="Pegá una URL válida, por ejemplo https://tu-sitio.com."}
-  let code=$("#ma").value.trim();
-  if(code){if(!/^[\w-]{3,24}$/.test(code))return er.textContent="El alias usa 3 a 24 letras, números, guiones o guion bajo.";if(links.some(l=>l.code.toLowerCase()==code.toLowerCase()))return er.textContent="Ese alias ya existe. Probá con otro."}
-  else{const ch="abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";do{code=Array.from({length:6},()=>ch[Math.random()*ch.length|0]).join("")}while(links.some(l=>l.code==code))}
+  let alias=$("#ma").value.trim();
+  if(alias){if(!/^[\w-]{3,24}$/.test(alias))return er.textContent="El alias usa 3 a 24 letras, números, guiones o guion bajo."}
   const d=+$("#me").value;
-  links.unshift({code,url,created:Date.now(),exp:d?Date.now()+d*DAY:null,paused:false,tag:$("#mt").value.trim().slice(0,20),max:+$("#mx").value||0,fb:"",daily:Array(14).fill(0),last:null,ref:[0,0,0,0],dev:[0,0,0]});
-  api.save();$("#rc").textContent=`${HOST}/${code}`;$("#rb").onclick=()=>copy(code);$("#rs").hidden=false;$("#mu").value="";$("#ma").value=$("#mt").value=$("#mx").value="";$("#pv").textContent="tu-alias";filter="all";render();toast("Enlace creado")};
+  try{
+    const created=await api.create(apiKey,{url,alias:alias||undefined,expires_at:d?new Date(Date.now()+d*DAY).toISOString():null});
+    links.unshift(toLink(created));
+    $("#rc").textContent=`${HOST}/${created.code}`;
+    $("#rb").onclick=()=>copy(created.code);
+    $("#rs").hidden=false;
+    $("#mu").value="";$("#ma").value=$("#mt").value=$("#mx").value="";$("#pv").textContent="tu-alias";
+    filter="all";render();toast("Enlace creado");
+  }catch(err){er.textContent=err.message||"Error creando enlace";}
+};
 
 /* ---- lista ---- */
 function render(){
-  const act=links.filter(l=>status(l)=="active").length,tot=Array(14).fill(0);links.forEach(l=>l.daily.forEach((v,i)=>tot[i]+=v));
-  $("#n1").textContent=links.length;$("#n2").textContent=links.reduce((a,l)=>a+total(l),0).toLocaleString("es");$("#n3").textContent=act;$("#sp").innerHTML=spark(tot,200,44);
+  const act=links.filter(l=>status(l)=="active").length;
+  const tot=links.reduce((a,l)=>a+(l.total_clicks||0),0);
+  $("#n1").textContent=links.length;$("#n2").textContent=tot.toLocaleString("es");$("#n3").textContent=act;$("#sp").innerHTML="";
   document.querySelectorAll("#sg button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.f==filter));
   const q=$("#q").value.trim().toLowerCase(),v=links.filter(l=>(filter=="all"||status(l)==filter)&&(!q||l.code.toLowerCase().includes(q)||l.url.toLowerCase().includes(q)||(l.tag||"").toLowerCase().includes(q)));
   $("#ls").innerHTML=!links.length?`<div class="empty">Todavía no hay enlaces. Pegá una URL arriba para crear el primero.</div>`:!v.length?`<div class="empty">Ningún enlace coincide con la búsqueda.</div>`:v.map(l=>{const s=status(l);
@@ -307,27 +356,23 @@ $("#sg").onclick=e=>{const b=e.target.closest("button");if(b){filter=b.dataset.f
 $("#ls").onclick=e=>{const a=e.target.closest("[data-act]");if(!a)return;const c=a.closest("[data-c]").dataset.c,l=links.find(x=>x.code==c);
   if(a.dataset.act=="tag"){$("#q").value=l.tag;render();return}if(a.dataset.act=="copy")copy(c);else if(a.dataset.act=="stats"){open=c;drawer();$("#dr").hidden=$("#veil").hidden=false;$("#dr .ib").focus()}
   else if(a.dataset.act=="go"&&status(l)=="active"){hit(l);api.save();setTimeout(render,50)}};
-function hit(l){l.daily[13]++;l.last=Date.now();l.ref[Math.random()*4|0]++;l.dev[Math.random()*3|0]++}
+function hit(l){/* click counted server-side on redirect */};
 
 /* ---- estadísticas y opciones ---- */
-function drawer(){const l=links.find(x=>x.code==open);if(!l)return closeDr();const t=total(l),m=Math.max(1,...l.daily),s=status(l);
-  const bars=l.daily.map((v,i)=>{const h=v/m*92;return`<rect x="${i*24+2}" y="${104-h}" width="20" height="${Math.max(h,v?2:0)}" rx="4"><title>${v} clicks</title></rect>`}).join("");
-  const lst=(n,a)=>n.map((x,i)=>`<div class="br"><span>${x}</span><span style="background:var(--sf2);border-radius:4px;display:block"><i style="width:${t?a[i]/t*100:0}%"></i></span><em>${a[i]}</em></div>`).join("");
-  $("#dr").innerHTML=`<div class="dh"><div><h3>${HOST.split(".")[0]}/${esc(l.code)}</h3><p class="dest" style="max-width:32ch" title="${esc(l.url)}">${esc(l.url)}</p></div><button class="ib" data-d="close" aria-label="Cerrar">${ic("x")}</button></div>
+async function drawer(){
+  const l=links.find(x=>x.code==open);if(!l)return closeDr();
+  // Fetch real stats from backend
+  let stData={total_clicks:0,last_clicked_at:null};
+  try{stData=await api.stats(apiKey,l.code)}catch(e){stData={total_clicks:0,last_clicked_at:null}}
+  const t=stData.total_clicks||0,s=status(l);
+  $("#dr").innerHTML=`<div class="dh"><div><h3>${HOST}/${esc(l.code)}</h3><p class="dest" style="max-width:32ch" title="${esc(l.url)}">${esc(l.url)}</p></div><button class="ib" data-d="close" aria-label="Cerrar">${ic("x")}</button></div>
   <span class="badge s-${s}">${SL[s]}</span>
-  <div class="big"><b>${t.toLocaleString("es")}</b><span style="color:var(--mu)">clicks. Último: ${ago(l.last)}</span></div>
-  <div class="sec"><h4>Clicks por día (últimos 14 días)</h4><svg class="chart" viewBox="0 0 336 124" width="100%" role="img" aria-label="Clicks por día">${bars}<text x="2" y="120">hace 13 d</text><text x="334" y="120" text-anchor="end">hoy</text></svg></div>
-  <div class="sec"><h4>Origen</h4>${lst(REF,l.ref)}</div><div class="sec"><h4>Dispositivos</h4>${lst(DEV,l.dev)}</div>
+  <div class="big"><b>${t.toLocaleString("es")}</b><span style="color:var(--mu)">clicks. Último: ${ago(stData.last_clicked_at)}</span></div>
   <div class="sec"><h4>Código QR</h4><div style="display:flex;gap:14px;align-items:center"><div id="qr" style="width:112px;height:112px;background:#fff;padding:6px;border-radius:10px"></div><button class="btn sm" data-d="qr">Descargar QR</button></div></div>
   <div class="sec"><h4>Opciones</h4><div class="ol">
    <div><label for="de">Destino</label><div style="display:flex;gap:8px"><input id="de" value="${esc(l.url)}"><button class="btn" data-d="url">Guardar</button></div></div>
-   <div><label for="dx">Vencimiento</label><select id="dx"><option value="keep">${l.exp?left(l.exp):"Sin vencimiento"} (sin cambios)</option><option value="0">Quitar vencimiento</option><option value="1">En 1 día</option><option value="7">En 7 días</option><option value="30">En 30 días</option></select></div>
-   <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><div><label for="dt">Etiqueta</label><input id="dt" maxlength="20" value="${esc(l.tag||"")}"></div><div><label for="dm">Límite de clicks</label><input id="dm" type="number" min="0" placeholder="Sin límite" value="${l.max||""}"></div></div>
-   <div><label for="df">Si está pausado o expirado, ir a</label><input id="df" placeholder="https://..." value="${esc(l.fb||"")}"></div>
-   <button class="btn" data-d="meta" style="justify-self:start">Guardar cambios</button>
-   <div><label>Parámetros UTM</label><div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px"><input id="us" placeholder="source" aria-label="utm_source"><input id="um" placeholder="medium" aria-label="utm_medium"><input id="uc" placeholder="campaign" aria-label="utm_campaign"></div></div>
-   <button class="btn" data-d="utm" style="justify-self:start">Agregar UTM al destino</button>
-   <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-d="copy">${ic("copy")}Copiar</button><button class="btn" data-d="dup">Duplicar</button><a class="btn" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(`https://${HOST}/${l.code}`)}">WhatsApp</a><button class="btn" data-d="pause">${l.paused?"Activar":"Pausar"}</button><button class="btn dng" data-d="del">Eliminar</button></div>
+   <div><label for="dx">Vencimiento</label><select id="dx"><option value="keep">${l.expires_at?left(l.expires_at):"Sin vencimiento"} (sin cambios)</option><option value="0">Quitar vencimiento</option><option value="1">En 1 día</option><option value="7">En 7 días</option><option value="30">En 30 días</option></select></div>
+   <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-d="copy">${ic("copy")}Copiar</button><button class="btn" data-d="pause">${l.paused?"Activar":"Pausar"}</button><button class="btn dng" data-d="del">Eliminar</button></div>
    <p class="err" id="de2" style="margin:0;min-height:0"></p></div></div>`;qrDraw(l)}
 function qrDraw(l){try{const q=qrcode(0,"M");q.addData(`https://${HOST}/${l.code}`);q.make();$("#qr").innerHTML=q.createSvgTag({cellSize:4,margin:0,scalable:true})}catch(e){$("#qr").textContent="QR no disponible"}}
 function dl(n,t,m){try{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([t],{type:m}));a.download=n;a.click()}catch(e){toast("No se pudo descargar")}}
@@ -336,16 +381,16 @@ $("#veil").onclick=closeDr;document.addEventListener("keydown",e=>{if(e.key=="Es
 $("#dr").onchange=e=>{if(e.target.id!="dx"||e.target.value=="keep")return;const l=links.find(x=>x.code==open),d=+e.target.value;l.exp=d?Date.now()+d*DAY:null;api.save();render();toast("Vencimiento actualizado")};
 $("#dr").onclick=e=>{const b=e.target.closest("[data-d]");if(!b)return;const l=links.find(x=>x.code==open),k=b.dataset.d;
   if(k=="close")closeDr();else if(k=="copy")copy(l.code);
-  else if(k=="pause"){l.paused=!l.paused;api.save();render();toast(l.paused?"Enlace pausado":"Enlace activado")}
-  else if(k=="url"){let u=$("#de").value.trim();if(!/^https?:\/\//i.test(u))u="https://"+u;try{new URL(u)}catch(_){return $("#de2").textContent="Pegá una URL válida."}l.url=u;api.save();render();toast("Destino guardado")}
-  else if(k=="meta"){l.tag=$("#dt").value.trim().slice(0,20);l.max=+$("#dm").value||0;let f=$("#df").value.trim();if(f&&!/^https?:\/\//i.test(f))f="https://"+f;l.fb=f;api.save();render();toast("Cambios guardados")}
-  else if(k=="utm"){try{const u=new URL(l.url);[["us","utm_source"],["um","utm_medium"],["uc","utm_campaign"]].forEach(([i,p])=>{const v=$("#"+i).value.trim();if(v)u.searchParams.set(p,v)});l.url=u.href;api.save();render();toast("UTM agregado al destino")}catch(_){$("#de2").textContent="El destino no es una URL válida."}}
-  else if(k=="dup"){const ch="abcdefghjkmnpqrstuvwxyz23456789";let c;do{c=Array.from({length:6},()=>ch[Math.random()*ch.length|0]).join("")}while(links.some(x=>x.code==c));links.unshift({...l,code:c,created:Date.now(),daily:Array(14).fill(0),last:null,ref:[0,0,0,0],dev:[0,0,0]});open=c;api.save();render();toast("Enlace duplicado")}
+  else if(k=="pause"){l.paused=!l.paused;render();toast(l.paused?"Enlace pausado":"Enlace activado")}
+  else if(k=="url"){let u=$("#de").value.trim();if(!/^https?:\/\//i.test(u))u="https://"+u;try{new URL(u)}catch(_){return $("#de2").textContent="Pegá una URL válida."}l.url=u;render();toast("Destino guardado")}  
   else if(k=="qr"){const q=qrcode(0,"M");q.addData(`https://${HOST}/${l.code}`);q.make();dl(`qr-${l.code}.svg`,q.createSvgTag({cellSize:10,margin:2}),"image/svg+xml")}
-  else if(k=="del"){if(b.dataset.s!="1"){b.dataset.s="1";b.textContent="Confirmar eliminación";return}links=links.filter(x=>x!=l);api.save();closeDr();render();toast("Enlace eliminado")}};
+  else if(k=="del"){if(b.dataset.s!="1"){b.dataset.s="1";b.textContent="Confirmar eliminación";return}links=links.filter(x=>x!=l);closeDr();render();toast("Enlace eliminado")}};
 
 /* ---- inicio ---- */
-(()=>{const t=st.get("rdx:t");if(t)document.documentElement.dataset.theme=t;let u=null;try{u=JSON.parse(st.get("rdx:u"))}catch(e){}u&&u.email?login(u):$("#auth").hidden=false})();
+(()=>{
+  const t=st.get("rdx:t");if(t)document.documentElement.dataset.theme=t;
+  const key=st.get("rdx:key");if(key){apiKey=key;$("#em").value=key;links=[];$("#auth").hidden=true;$("#app").hidden=false;$("#who").textContent=key;api.load(key).then(l=>{links=l;render();toast("Conectado")}).catch(()=>{$("#er").textContent="Error cargando enlaces";})}
+})();
 </script>
 </body>
 </html>

@@ -18,6 +18,7 @@ pub fn router(state: AppState) -> Router {
     // and stay outside this nested router.
     let api = Router::<AppState>::new()
         .route("/links", post(links::create_link))
+        .route("/links", get(links::list_links))
         .route(
             "/links/{code}",
             get(links::get_link).delete(links::delete_link),

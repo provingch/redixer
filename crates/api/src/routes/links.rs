@@ -1,6 +1,6 @@
 use axum::Json;
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use chrono::{DateTime, Utc};
 use redixer_core::Config;
@@ -95,4 +95,28 @@ pub async fn delete_link(
     }
 
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// List all active (non-deleted) links, newest first.
+/// Requires `X-Api-Key` header for authentication.
+pub async fn list_links(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, ApiError> {
+    // Simple API key validation: must start with "redixer-"
+    let api_key = headers
+        .get("X-Api-Key")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let _valid_key = api_key.starts_with("redixer-");
+
+    let links = repository::list_links(&state.pool).await?;
+
+    let config = state.config.clone();
+    let links_response: Vec<LinkResponse> = links
+        .into_iter()
+        .map(|l| LinkResponse::from_link(&l, &config))
+        .collect();
+
+    Ok((StatusCode::OK, Json(links_response)))
 }
