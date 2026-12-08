@@ -13,6 +13,12 @@ use crate::metrics;
 use crate::rate_limit;
 use crate::state::AppState;
 
+const FAVICON_SVG: &str = include_str!("../../public/favicon.svg");
+
+async fn favicon() -> impl axum::response::IntoResponse {
+    ([(axum::http::header::CONTENT_TYPE, "image/svg+xml")], FAVICON_SVG)
+}
+
 pub fn router(state: AppState) -> Router {
     // Only the management API is rate limited. Redirects are the hot read path
     // and stay outside this nested router.
@@ -35,6 +41,7 @@ pub fn router(state: AppState) -> Router {
         .route("/", get(home::home))
         .route("/health", get(health::health))
         .route("/metrics", get(metrics::metrics))
+        .route("/favicon.ico", get(favicon))
         .route("/{code}", get(redirect::redirect))
         // Runs after routing, so `MatchedPath` is available for the route label.
         .layer(middleware::from_fn(metrics::record_http))
