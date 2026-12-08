@@ -76,6 +76,7 @@ pub async fn create_link(
         payload.expires_at,
     )
     .await?;
+    metrics::counter!("redixer_links_created_total").increment(1);
 
     Ok((
         StatusCode::CREATED,
@@ -103,6 +104,7 @@ pub async fn delete_link(
     if !repository::soft_delete(&state.pool, user.id, &code).await? {
         return Err(ApiError::NotFound);
     }
+    metrics::counter!("redixer_links_deleted_total").increment(1);
 
     if let Some(cache) = &state.cache
         && let Err(error) = cache.invalidate(&code).await
