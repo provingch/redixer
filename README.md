@@ -1,73 +1,94 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/redixer-logo-horizontal-for-dark-bg.svg">
-  <img alt="redixer" src="assets/redixer-logo-horizontal-for-light-bg.svg" width="360">
-</picture>
+<div align="center">
 
-# redixer
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/redixer-logo-horizontal-for-dark-bg.svg">
+    <img src="assets/redixer-logo-horizontal-for-light-bg.svg" alt="redixer" width="400">
+  </picture>
 
-A high-performance URL shortener with asynchronous click analytics, written in Rust.
+  **A high-performance URL shortener with asynchronous click analytics.**
 
-> **Status: Phase 6 — accounts and frontend.** Create links, redirect through a
-> Redis cache-aside layer, rate-limit the management API, publish click events to
-> Redis Streams, aggregate them asynchronously, query per-link stats, and sign in
-> with a local account or Google. Every account only sees its own links.
+  Rust · Axum · Redis · PostgreSQL
 
-## Why another URL shortener?
+  [**Live demo**](https://redixer.zapto.org) · [Architecture](docs/architecture.md) · [Learning log](docs/learning-log.md)
 
-Most of the traffic in a shortener is reads: a tiny redirect endpoint that must
-stay fast under load. redixer is a portfolio project that optimizes that read
-path while keeping click writes off the critical path:
+  ![CI: fmt · clippy · test](https://img.shields.io/badge/CI-fmt%20%C2%B7%20clippy%20%C2%B7%20test-2EA043?style=flat-square&logo=githubactions&logoColor=white)
+  [![License: MIT](https://img.shields.io/badge/license-MIT-FF6B3D?style=flat-square)](LICENSE)
+  ![Rust stable](https://img.shields.io/badge/rust-stable-000000?style=flat-square&logo=rust&logoColor=white)
+  ![PostgreSQL 17](https://img.shields.io/badge/PostgreSQL-17-4169E1?style=flat-square&logo=postgresql&logoColor=white)
+  ![Redis 7](https://img.shields.io/badge/Redis-7-DC382D?style=flat-square&logo=redis&logoColor=white)
 
-1. Serve the redirect from Redis when possible (Phase 2).
-2. Fall back to PostgreSQL and populate the cache on a miss (Phase 2).
-3. Publish a click event to a Redis Stream and respond immediately (Phase 3).
-4. Aggregate events asynchronously in a worker and expose stats (Phase 3).
+</div>
+
+> [!NOTE]
+> **Status: Phase 6 — complete.** Create links, redirect through a Redis
+> cache-aside layer, rate-limit the management API, publish click events to
+> Redis Streams, aggregate them asynchronously, query per-link stats, and sign
+> in with a local account or Google. Every account only sees its own links.
+
+## Why redixer?
+
+Most shortener traffic is reads: a tiny redirect endpoint that must stay fast
+under load. redixer is a portfolio project that optimizes that read path while
+keeping click writes off the critical path:
+
+1. Serve the redirect from Redis when possible.
+2. Fall back to PostgreSQL and populate the cache on a miss.
+3. Publish a click event to a Redis Stream and respond immediately.
+4. Aggregate events asynchronously in a worker and expose stats.
 
 The project is also a deliberate Rust learning exercise, so the code favors
 clarity and small, explainable trade-offs over cleverness.
 
-## Features (current)
+| Area | Design |
+| --- | --- |
+| **Read path** | Redis cache-aside, `302 Found`, `Cache-Control: no-store` |
+| **Write path** | Click events on Redis Streams, aggregated off the hot path |
+| **Accounts** | Argon2id passwords, server-side sessions, Google OAuth with PKCE |
+| **Ownership** | Every link is scoped to the account that created it |
+| **Operations** | Prometheus metrics, Grafana dashboard, Docker Compose deploy |
 
-- Embedded dashboard at `/` with username/password and Google sign-in.
-- `GET /health` with real PostgreSQL and Redis checks, and Prometheus metrics at
-  `/metrics`.
-- Local accounts hashed with Argon2id and server-side sessions stored in
-  PostgreSQL. The browser only holds an `HttpOnly` session cookie.
-- Links are owned by the account that created them. Management endpoints return
-  `404` for links owned by another account.
-- `POST /api/links` with optional custom alias and expiration.
-- `GET /:code` with `302 Found` redirects served from a Redis cache-aside layer.
-- Cache invalidation on delete with short-lived tombstones.
-- Atomic Lua token-bucket rate limiting on `/api/*`, keyed by client IP.
-- `GET /api/links/:code`, `DELETE /api/links/:code` (soft delete), and
-  `GET /api/links/:code/qr` for SVG QR codes.
-- Click events published to a Redis Stream without synchronous analytics writes.
-- Background worker with a consumer group, pending-event reclaim, retries, and
-  `XACK` after commit.
-- `GET /api/links/:code/stats` with all-time totals and a UTC daily series.
-- Base62 short codes derived from a PostgreSQL sequence.
-- URL validation: `http`/`https` only, length limit, blocked local/private hosts.
-- Redis failures fail open: redirects fall back to PostgreSQL and the API keeps
-  working without the cache, limiter, or click publishing.
-- Compile-time checked SQL with `sqlx`.
-- Integration tests against real PostgreSQL and Redis through `testcontainers`.
+## Features
+
+- **Fast redirects** — `302` responses from a Redis cache-aside layer, falling
+  back to PostgreSQL on a miss. Deletes write short-lived tombstones so a
+  concurrent cache fill cannot resurrect a deleted link.
+- **Built for reads** — the redirect path never writes synchronously to
+  PostgreSQL. Clicks go to a Redis Stream and the API responds immediately.
+- **Real accounts** — username/password with Argon2id, or Google sign-in using
+  the OAuth 2.0 authorization-code flow with PKCE. Both paths create the same
+  server-side session; the browser only holds an `HttpOnly` cookie.
+- **Per-account isolation** — every link belongs to an owner, and other accounts
+  get `404` instead of learning that a code exists.
+- **Async analytics** — a worker consumes click events, aggregates daily stats,
+  reclaims pending events, and `XACK`s only after the transaction commits.
+- **Operational safety** — `/health`, Prometheus `/metrics`, a Grafana dashboard,
+  atomic Lua token-bucket rate limiting, and fail-open Redis behavior.
+- **Link tools** — custom aliases, expirations, soft deletes, and SVG QR codes.
+- **Quality** — SQL checked at compile time, integration tests against real
+  PostgreSQL and Redis through `testcontainers`, and CI running `fmt`, `clippy`,
+  and the full suite.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    Client[Client] -->|POST /api/links| API[redixer-api]
+    Client[Browser / API client] -->|POST /api/links| API[redixer-api]
     Client -->|GET /:code| API
-    API -->|cache-aside + rate limit| Redis[(Redis)]
-    API -->|read/write| PG[(PostgreSQL)]
-    API -->|XADD click events| Stream[(Redis Stream)]
+    API <-->|cache-aside| Redis[(Redis)]
+    API <-->|token bucket| Redis
+    API -->|XADD click event| Stream[(Redis Stream)]
+    API <-->|links + sessions| PG[(PostgreSQL)]
     Worker[redixer-worker] -->|XREADGROUP| Stream
     Worker -->|aggregate| PG
+
+    classDef app fill:#FF6B3D,stroke:#E8452C,color:#FFFFFF;
+    class API,Worker app;
 ```
 
-Phase 3 keeps PostgreSQL as the source of truth and moves click writes off the
-redirect path: the API publishes to Redis, and the worker turns events into
-aggregates in bounded batches.
+PostgreSQL is the source of truth. The API reads redirects from Redis and falls
+back to PostgreSQL on a miss; click writes go to a Redis Stream, and the worker
+turns events into aggregates in bounded batches. Sessions also live in
+PostgreSQL, so authentication keeps working during a Redis outage.
 
 See [docs/architecture.md](docs/architecture.md) for the design decisions behind
 the cache, rate limiter, click stream, short codes, `302` redirects, soft deletes,
@@ -116,13 +137,18 @@ the token is stored, so a database leak does not expose usable sessions. Login
 is also rate limited like the rest of `/api/*`, and an unknown username and a
 wrong password return the same `401`.
 
-Google sign-in uses the authorization-code flow with PKCE. Configure the three
-Google variables described in [Configuration](#configuration) and register
-`${REDIXER_PUBLIC_BASE_URL}/api/auth/google/callback` as the authorized redirect
-URI in Google Cloud Console. The first Google login creates an account; if a
-local account already has the same verified email, the identity is linked to it.
-When Google is not configured, `/api/auth/google/start` returns `404` and the
-dashboard still works with username/password.
+Google sign-in uses the authorization-code flow with PKCE. The first Google
+login creates an account; if a local account already has the same verified
+email, the identity is linked to it. When Google is not configured,
+`/api/auth/google/start` returns `404` and the dashboard still works with
+username/password.
+
+> [!IMPORTANT]
+> In Google Cloud Console, the OAuth client must be a **Web application** and
+> the authorized redirect URI must match exactly
+> `${REDIXER_PUBLIC_BASE_URL}/api/auth/google/callback` — with `https`, no
+> trailing slash, and no spaces. A mismatch returns `Error 400:
+> redirect_uri_mismatch`.
 
 Existing links from before accounts were introduced are assigned to a `legacy`
 account that cannot log in. They keep redirecting but are not visible in any
@@ -210,6 +236,9 @@ GOOGLE_CLIENT_SECRET=<client-secret>
 GOOGLE_REDIRECT_URL=https://redixer.example.com/api/auth/google/callback
 ```
 
+These are Compose interpolation variables. The API itself reads the
+`REDIXER_*` names from the table below.
+
 ```bash
 docker compose -f docker-compose.prod.yml up -d --build
 ```
@@ -219,6 +248,8 @@ traffic and TLS. PostgreSQL and Redis stay on the internal Compose network.
 
 ### Configuration
 
+#### Core
+
 | Variable | Default | Description |
 | --- | --- | --- |
 | `REDIXER_DATABASE_URL` | — (required) | PostgreSQL connection string. |
@@ -226,16 +257,31 @@ traffic and TLS. PostgreSQL and Redis stay on the internal Compose network.
 | `REDIXER_BIND_ADDR` | `0.0.0.0:8080` | HTTP listen address. |
 | `REDIXER_PUBLIC_BASE_URL` | `http://localhost:8080` | Base URL used to build short links. |
 | `REDIXER_DATABASE_MAX_CONNECTIONS` | `10` | PostgreSQL pool size. |
+
+#### Cache, limits, and analytics
+
+| Variable | Default | Description |
+| --- | --- | --- |
 | `REDIXER_CACHE_TTL_SECONDS` | `3600` | Upper bound for cached redirects. |
 | `REDIXER_RATE_LIMIT_CAPACITY` | `30` | Token-bucket capacity per client. |
 | `REDIXER_RATE_LIMIT_REFILL_PER_SECOND` | `0.5` | Tokens replenished per second. |
 | `REDIXER_CLICK_STREAM_KEY` | `redixer:clicks` | Redis Stream for click events. |
 | `REDIXER_CLICK_CONSUMER_GROUP` | `redixer-workers` | Worker consumer group. |
 | `REDIXER_CLICK_STREAM_MAX_LEN` | `100000` | Approximate stream trim threshold. |
+
+#### Worker
+
+| Variable | Default | Description |
+| --- | --- | --- |
 | `REDIXER_WORKER_CONSUMER_NAME` | `worker-1` | Consumer name used by the worker. |
 | `REDIXER_WORKER_BATCH_SIZE` | `100` | Events processed per batch. |
 | `REDIXER_WORKER_BLOCK_MS` | `5000` | `XREADGROUP` block timeout. |
 | `REDIXER_WORKER_CLAIM_IDLE_MS` | `60000` | Idle time before reclaiming pending events. |
+
+#### Auth
+
+| Variable | Default | Description |
+| --- | --- | --- |
 | `REDIXER_SESSION_TTL_SECONDS` | `2592000` | Login session lifetime (30 days). |
 | `REDIXER_GOOGLE_CLIENT_ID` | — | Google OAuth client ID. Enables Google sign-in when all three Google values are set. |
 | `REDIXER_GOOGLE_CLIENT_SECRET` | — | Google OAuth client secret. Never logged. |
@@ -288,15 +334,15 @@ CI builds with `SQLX_OFFLINE=true` and does not need a database to compile.
 
 ## Project layout
 
-```text
-crates/
-  api/    HTTP server (axum): auth, links, redirect, stats, QR, metrics
-  core/   Shared models, config, errors, short codes, validation, events
-  worker/ Redis Stream consumer and PostgreSQL aggregation
-migrations/
-docs/
-assets/
-```
+| Path | What lives there |
+| --- | --- |
+| `crates/api` | HTTP server (axum): auth, links, redirect, stats, QR, metrics. |
+| `crates/core` | Shared models, config, errors, short codes, validation, events. |
+| `crates/worker` | Redis Stream consumer and PostgreSQL aggregation. |
+| `migrations` | PostgreSQL schema, applied on startup. |
+| `docs` | Architecture notes, learning log, and Grafana dashboard. |
+| `assets` | Logo variants and social preview assets. |
+| `benchmarks` | k6 load-test scenarios. |
 
 The API and worker share `redixer-core` for configuration and event types.
 
@@ -329,8 +375,16 @@ The API and worker share `redixer-core` for configuration and event types.
   oldest unread events. Raw `click_events` rows are not pruned yet.
 - A single worker processes batches sequentially; running replicas requires
   distinct consumer names and a suitable claim idle time.
-- Metrics and structured tracing are not implemented; those are Phase 4.
 
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/redixer-wordmark-for-dark-bg.svg">
+    <img src="assets/redixer-wordmark-for-light-bg.svg" alt="redixer" width="140">
+  </picture>
+  <br>
+  <sub>Built with Rust · MIT licensed</sub>
+</div>
