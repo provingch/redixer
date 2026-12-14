@@ -55,7 +55,10 @@ pub fn router(state: AppState) -> Router {
         .fallback(api_not_found)
         // Applied to every response under `/api`, so extractor rejections and
         // service errors keep the error envelope.
-        .layer(middleware::from_fn(crate::error::envelope_errors));
+        .layer(middleware::from_fn(crate::error::envelope_errors))
+        // Outermost: every API response, successful or not, carries the id
+        // that the server-side logs use for this request.
+        .layer(middleware::from_fn(crate::request_id::attach));
 
     Router::<AppState>::new()
         .nest("/api", api)

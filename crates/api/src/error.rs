@@ -8,6 +8,8 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use thiserror::Error;
 
+use crate::request_id;
+
 /// Every error returned by the HTTP API.
 ///
 /// Handlers use `?` on these variants and the `IntoResponse` implementation
@@ -111,6 +113,9 @@ impl ApiError {
             Self::RateLimited {
                 retry_after_seconds,
             } => Some(json!({ "retry_after_seconds": retry_after_seconds })),
+            Self::Database(_) | Self::Internal => {
+                request_id::current().map(|id| json!({ "request_id": id }))
+            }
             _ => None,
         }
     }
@@ -132,9 +137,14 @@ impl IntoResponse for ApiError {
         let message = self.message();
         let details = self.details();
         let retry_after = self.retry_after_seconds();
+        let request_id = request_id::current();
 
-        if status == StatusCode::INTERNAL_SERVER_ERROR {
-            tracing::error!(error = %self, "API request failed");
+        if status.is_server_error() {
+            tracing::error!(
+                request_id = request_id.as_deref(),
+                error = %self,
+                "API request failed"
+            );
         }
 
         let body = ErrorBody {
@@ -192,15 +202,25 @@ pub async fn envelope_errors(request: Request, next: Next) -> Response {
     }
 
     let (code, message) = fallback_error(status);
+    let request_id = request_id::current();
     if status.is_server_error() {
-        tracing::error!(status = status.as_u16(), "unstructured API error response");
+        tracing::error!(
+            request_id = request_id.as_deref(),
+            status = status.as_u16(),
+            "unstructured API error response"
+        );
     }
+    let details = if status.is_server_error() {
+        request_id.map(|id| json!({ "request_id": id }))
+    } else {
+        None
+    };
 
     let body = ErrorBody {
         error: ErrorDetail {
             code: code.to_owned(),
             message: message.to_owned(),
-            details: None,
+            details,
         },
     };
     let mut replacement = (status, Json(body)).into_response();
@@ -437,5 +457,85 @@ mod tests {
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
         let body = json_body(response).await;
         assert_eq!(body["error"]["code"], "invalid_request");
+    }
+
+    #[tokio::test]
+    async fn server_errors_expose_the_request_id_without_internal_details() {
+        let app = Router::new()
+            .route("/boom", get(|| async { ApiError::Internal }))
+            .layer(middleware::from_fn(envelope_errors))
+            .layer(middleware::from_fn(request_id::attach));
+
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/boom")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let request_id = response.headers()[request_id::HEADER]
+            .to_str()
+            .expect("request id header")
+            .to_owned();
+
+        let body = json_body(response).await;
+        assert_eq!(body["error"]["code"], "internal_error");
+        assert_eq!(body["error"]["message"], "internal server error");
+        assert_eq!(body["error"]["details"]["request_id"], request_id);
+    }
+
+    #[tokio::test]
+    async fn unstructured_server_errors_get_the_request_id_too() {
+        let app = Router::new()
+            .route(
+                "/boom",
+                get(|| async { (StatusCode::INTERNAL_SERVER_ERROR, "boom") }),
+            )
+            .layer(middleware::from_fn(envelope_errors))
+            .layer(middleware::from_fn(request_id::attach));
+
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/boom")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let request_id = response.headers()[request_id::HEADER]
+            .to_str()
+            .expect("request id header")
+            .to_owned();
+
+        let body = json_body(response).await;
+        assert_eq!(body["error"]["message"], "internal server error");
+        assert_eq!(body["error"]["details"]["request_id"], request_id);
+    }
+
+    #[tokio::test]
+    async fn successful_responses_carry_the_request_id() {
+        let app = Router::new()
+            .route("/ok", get(|| async { StatusCode::NO_CONTENT }))
+            .layer(middleware::from_fn(request_id::attach));
+
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/ok")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        assert!(response.headers().contains_key(request_id::HEADER));
     }
 }

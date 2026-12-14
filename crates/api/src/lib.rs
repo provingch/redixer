@@ -7,6 +7,7 @@ pub mod metrics;
 pub mod queue;
 pub mod rate_limit;
 pub mod repository;
+pub mod request_id;
 pub mod routes;
 pub mod state;
 
