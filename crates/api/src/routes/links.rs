@@ -26,6 +26,8 @@ pub struct CreateLinkRequest {
 pub struct LinkResponse {
     code: String,
     short_url: String,
+    /// Absolute URL of the SVG QR endpoint for this short link.
+    qr_url: String,
     target_url: String,
     created_at: DateTime<Utc>,
     expires_at: Option<DateTime<Utc>>,
@@ -38,6 +40,11 @@ impl LinkResponse {
         Self {
             code: link.code.clone(),
             short_url: config.short_url(&link.code),
+            qr_url: format!(
+                "{}/api/links/{}/qr",
+                config.public_base_url.trim_end_matches('/'),
+                link.code
+            ),
             target_url: link.target_url.clone(),
             created_at: link.created_at,
             expires_at: link.expires_at,
@@ -93,8 +100,13 @@ pub async fn get_link(
     let link = repository::find_link(&state.pool, user.id, &code)
         .await?
         .ok_or(ApiError::NotFound)?;
+    let stats = repository::find_stats(&state.pool, &code).await?;
 
-    Ok(Json(LinkResponse::from_link(&link, &state.config)))
+    let mut response = LinkResponse::from_link(&link, &state.config);
+    response.total_clicks = stats.total_clicks;
+    response.last_clicked_at = stats.last_clicked_at;
+
+    Ok(Json(response))
 }
 
 pub async fn delete_link(

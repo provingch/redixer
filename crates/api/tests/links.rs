@@ -277,3 +277,38 @@ async fn rejects_expirations_in_the_past() {
     assert_eq!(response.status, StatusCode::BAD_REQUEST);
     assert_eq!(response.json()["error"]["code"], "expiration_in_past");
 }
+
+#[tokio::test]
+async fn detail_reports_the_qr_url_and_real_click_counters() {
+    let app = TestApp::spawn().await;
+    let code = unique_code("detail");
+
+    let created = app
+        .post_json(
+            "/api/links",
+            &json!({ "url": "https://example.com/detail", "alias": code }),
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED);
+    let qr_url = format!("http://localhost:8080/api/links/{code}/qr");
+    assert_eq!(created.json()["qr_url"], qr_url);
+    assert_eq!(created.json()["total_clicks"], 0);
+
+    sqlx::query(
+        "INSERT INTO link_stats (code, total_clicks, last_clicked_at) VALUES ($1, $2, now())",
+    )
+    .bind(&code)
+    .bind(5_i64)
+    .execute(&app.pool)
+    .await
+    .expect("failed to seed link stats");
+
+    let detail = app.get(&format!("/api/links/{code}")).await;
+    assert_eq!(detail.status, StatusCode::OK);
+    assert_eq!(detail.json()["qr_url"], qr_url);
+    assert_eq!(detail.json()["total_clicks"], 5);
+    assert!(detail.json()["last_clicked_at"].is_string());
+
+    let qr = app.get(&format!("/api/links/{code}/qr")).await;
+    assert_eq!(qr.status, StatusCode::OK);
+}
