@@ -1,12 +1,13 @@
 use std::collections::HashMap;
 
 use axum::Json;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::auth::CurrentUser;
 use crate::error::ApiError;
+use crate::extract::ApiQuery;
 use crate::repository;
 use crate::state::AppState;
 
@@ -38,7 +39,7 @@ pub async fn link_stats(
     State(state): State<AppState>,
     user: CurrentUser,
     Path(code): Path<String>,
-    Query(query): Query<StatsQuery>,
+    ApiQuery(query): ApiQuery<StatsQuery>,
 ) -> Result<Json<StatsResponse>, ApiError> {
     let days = query.days.unwrap_or(DEFAULT_DAYS);
     if !(1..=MAX_DAYS).contains(&days) {

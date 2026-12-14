@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::auth::CurrentUser;
 use crate::error::ApiError;
+use crate::extract::ApiJson;
 use crate::repository;
 use crate::state::AppState;
 
@@ -57,7 +58,7 @@ impl LinkResponse {
 pub async fn create_link(
     State(state): State<AppState>,
     user: CurrentUser,
-    Json(payload): Json<CreateLinkRequest>,
+    ApiJson(payload): ApiJson<CreateLinkRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     let target_url = validate_target_url(&payload.url)?;
     let alias = payload.alias.as_deref();

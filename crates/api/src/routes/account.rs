@@ -6,7 +6,7 @@
 
 use anyhow::{Context, bail};
 use axum::Json;
-use axum::extract::{Query, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum_extra::extract::CookieJar;
@@ -17,6 +17,7 @@ use url::Url;
 
 use crate::auth::{self, CurrentUser, OAUTH_COOKIE, SESSION_COOKIE, random_token, sha256_base64};
 use crate::error::ApiError;
+use crate::extract::{ApiJson, ApiQuery};
 use crate::repository;
 use crate::state::AppState;
 
@@ -85,7 +86,7 @@ fn issue_session(jar: CookieJar, token: String, ttl_seconds: u64, secure: bool) 
 pub async fn register(
     State(state): State<AppState>,
     jar: CookieJar,
-    Json(payload): Json<CredentialsRequest>,
+    ApiJson(payload): ApiJson<CredentialsRequest>,
 ) -> Result<Response, ApiError> {
     let username = validate_username(&payload.username)?;
     validate_password(&payload.password)?;
@@ -108,7 +109,7 @@ pub async fn register(
 pub async fn login(
     State(state): State<AppState>,
     jar: CookieJar,
-    Json(payload): Json<CredentialsRequest>,
+    ApiJson(payload): ApiJson<CredentialsRequest>,
 ) -> Result<Response, ApiError> {
     let user = repository::find_user_by_username(&state.pool, payload.username.trim())
         .await?
@@ -227,7 +228,7 @@ pub async fn google_start(State(state): State<AppState>) -> Result<Response, Api
 /// UI can show a message without leaking provider details.
 pub async fn google_callback(
     State(state): State<AppState>,
-    Query(query): Query<GoogleCallbackQuery>,
+    ApiQuery(query): ApiQuery<GoogleCallbackQuery>,
     jar: CookieJar,
 ) -> Response {
     let secure = state.config.cookie_secure();

@@ -89,7 +89,7 @@ async fn rejects_duplicate_aliases() {
 
     let second = app.post_json("/api/links", &payload).await;
     assert_eq!(second.status, StatusCode::CONFLICT);
-    assert_eq!(second.json()["error"], "alias is already in use");
+    assert_eq!(second.json()["error"]["code"], "alias_taken");
 }
 
 #[tokio::test]
@@ -105,7 +105,7 @@ async fn rejects_invalid_and_internal_urls() {
         .post_json("/api/links", &json!({ "url": "http://localhost:3000" }))
         .await;
     assert_eq!(localhost.status, StatusCode::BAD_REQUEST);
-    assert_eq!(localhost.json()["error"], "destination host is not allowed");
+    assert_eq!(localhost.json()["error"]["code"], "blocked_host");
 
     let private_ip = app
         .post_json("/api/links", &json!({ "url": "http://10.0.0.5" }))
@@ -241,7 +241,7 @@ async fn rate_limits_api_requests_per_client() {
     let third = app.get_with_header(uri, "x-real-ip", &client).await;
     assert_eq!(third.status, StatusCode::TOO_MANY_REQUESTS);
     assert!(third.header("retry-after").is_some());
-    assert_eq!(third.json()["error"], "rate limit exceeded");
+    assert_eq!(third.json()["error"]["code"], "rate_limited");
 }
 
 #[tokio::test]
@@ -275,5 +275,5 @@ async fn rejects_expirations_in_the_past() {
         .await;
 
     assert_eq!(response.status, StatusCode::BAD_REQUEST);
-    assert_eq!(response.json()["error"], "expiration must be in the future");
+    assert_eq!(response.json()["error"]["code"], "expiration_in_past");
 }

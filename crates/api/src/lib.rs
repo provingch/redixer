@@ -2,6 +2,7 @@ pub mod auth;
 pub mod cache;
 pub mod clicks;
 pub mod error;
+pub mod extract;
 pub mod metrics;
 pub mod queue;
 pub mod rate_limit;

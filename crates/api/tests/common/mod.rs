@@ -204,6 +204,19 @@ impl TestApp {
         .await
     }
 
+    /// Sends a POST with an arbitrary body and content type, for rejection tests.
+    pub async fn post_raw(&self, uri: &str, body: &str, content_type: &str) -> TestResponse {
+        self.request(
+            Request::builder()
+                .method("POST")
+                .uri(uri)
+                .header(header::CONTENT_TYPE, content_type)
+                .body(Body::from(body.to_owned()))
+                .expect("failed to build POST request"),
+        )
+        .await
+    }
+
     pub async fn delete(&self, uri: &str) -> TestResponse {
         self.request(
             Request::builder()
