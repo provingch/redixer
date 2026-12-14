@@ -214,3 +214,36 @@ async fn logins_without_a_stored_hash_still_run_argon2_verification() {
 
     assert!(dummy_verifications(&app).await >= before + 2.0);
 }
+
+#[tokio::test]
+async fn me_alias_matches_the_legacy_auth_me_route() {
+    let app = TestApp::spawn().await;
+    let username = unique_code("me-user");
+
+    let registered = app
+        .post_json(
+            "/api/auth/register",
+            &json!({ "username": username, "password": password() }),
+        )
+        .await;
+    assert_eq!(registered.status, StatusCode::CREATED);
+    let cookie = registered
+        .header("set-cookie")
+        .expect("missing session cookie")
+        .split(';')
+        .next()
+        .expect("empty set-cookie")
+        .to_owned();
+
+    let me = app.get_with_cookie("/api/me", &cookie).await;
+    let legacy = app.get_with_cookie("/api/auth/me", &cookie).await;
+
+    assert_eq!(me.status, StatusCode::OK);
+    assert_eq!(legacy.status, StatusCode::OK);
+    assert_eq!(me.json(), legacy.json());
+    assert_eq!(me.json()["username"], username);
+
+    let anonymous = app.get_with_cookie("/api/me", "").await;
+    assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(anonymous.json()["error"]["code"], "unauthorized");
+}

@@ -38,6 +38,7 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/me", get(account::me))
         .route("/auth/google/start", get(account::google_start))
         .route("/auth/google/callback", get(account::google_callback))
+        .route("/me", get(account::me))
         .route("/capabilities", get(capabilities::capabilities))
         .route("/links", post(links::create_link))
         .route("/links", get(links::list_links))
