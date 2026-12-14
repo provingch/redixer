@@ -20,6 +20,16 @@ pub const RESERVED_ALIASES: &[&str] = &[
     "health",
     "metrics",
     "robots.txt",
+    // Application and frontend paths. Dotted names are also rejected by the
+    // alias character rules, but listing them documents the ownership.
+    "app",
+    "p",
+    "login",
+    "register",
+    "account",
+    "config.json",
+    "manifest.webmanifest",
+    "index.html",
 ];
 
 /// Encodes a positive sequence value as base62.
@@ -85,7 +95,25 @@ mod tests {
 
     #[test]
     fn reserved_aliases_are_exact_matches() {
-        assert!(is_reserved_alias("health"));
+        for alias in [
+            "api",
+            "assets",
+            "docs",
+            "favicon.ico",
+            "health",
+            "metrics",
+            "robots.txt",
+            "app",
+            "p",
+            "login",
+            "register",
+            "account",
+            "config.json",
+            "manifest.webmanifest",
+            "index.html",
+        ] {
+            assert!(is_reserved_alias(alias), "{alias} should be reserved");
+        }
         assert!(!is_reserved_alias("Health"));
         assert!(!is_reserved_alias("healthy"));
     }

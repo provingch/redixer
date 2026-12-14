@@ -312,3 +312,19 @@ async fn detail_reports_the_qr_url_and_real_click_counters() {
     let qr = app.get(&format!("/api/links/{code}/qr")).await;
     assert_eq!(qr.status, StatusCode::OK);
 }
+
+#[tokio::test]
+async fn rejects_application_paths_as_aliases() {
+    let app = TestApp::spawn().await;
+
+    for alias in ["app", "login", "register", "account"] {
+        let response = app
+            .post_json(
+                "/api/links",
+                &json!({ "url": "https://example.com", "alias": alias }),
+            )
+            .await;
+        assert_eq!(response.status, StatusCode::BAD_REQUEST, "{alias}");
+        assert_eq!(response.json()["error"]["code"], "reserved_alias");
+    }
+}
