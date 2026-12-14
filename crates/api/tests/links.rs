@@ -89,7 +89,7 @@ async fn rejects_duplicate_aliases() {
 
     let second = app.post_json("/api/links", &payload).await;
     assert_eq!(second.status, StatusCode::CONFLICT);
-    assert_eq!(second.json()["error"], "alias is already in use");
+    assert_eq!(second.json()["error"]["code"], "alias_taken");
 }
 
 #[tokio::test]
@@ -105,7 +105,7 @@ async fn rejects_invalid_and_internal_urls() {
         .post_json("/api/links", &json!({ "url": "http://localhost:3000" }))
         .await;
     assert_eq!(localhost.status, StatusCode::BAD_REQUEST);
-    assert_eq!(localhost.json()["error"], "destination host is not allowed");
+    assert_eq!(localhost.json()["error"]["code"], "blocked_host");
 
     let private_ip = app
         .post_json("/api/links", &json!({ "url": "http://10.0.0.5" }))
@@ -241,7 +241,7 @@ async fn rate_limits_api_requests_per_client() {
     let third = app.get_with_header(uri, "x-real-ip", &client).await;
     assert_eq!(third.status, StatusCode::TOO_MANY_REQUESTS);
     assert!(third.header("retry-after").is_some());
-    assert_eq!(third.json()["error"], "rate limit exceeded");
+    assert_eq!(third.json()["error"]["code"], "rate_limited");
 }
 
 #[tokio::test]
@@ -275,5 +275,56 @@ async fn rejects_expirations_in_the_past() {
         .await;
 
     assert_eq!(response.status, StatusCode::BAD_REQUEST);
-    assert_eq!(response.json()["error"], "expiration must be in the future");
+    assert_eq!(response.json()["error"]["code"], "expiration_in_past");
+}
+
+#[tokio::test]
+async fn detail_reports_the_qr_url_and_real_click_counters() {
+    let app = TestApp::spawn().await;
+    let code = unique_code("detail");
+
+    let created = app
+        .post_json(
+            "/api/links",
+            &json!({ "url": "https://example.com/detail", "alias": code }),
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED);
+    let qr_url = format!("http://localhost:8080/api/links/{code}/qr");
+    assert_eq!(created.json()["qr_url"], qr_url);
+    assert_eq!(created.json()["total_clicks"], 0);
+
+    sqlx::query(
+        "INSERT INTO link_stats (code, total_clicks, last_clicked_at) VALUES ($1, $2, now())",
+    )
+    .bind(&code)
+    .bind(5_i64)
+    .execute(&app.pool)
+    .await
+    .expect("failed to seed link stats");
+
+    let detail = app.get(&format!("/api/links/{code}")).await;
+    assert_eq!(detail.status, StatusCode::OK);
+    assert_eq!(detail.json()["qr_url"], qr_url);
+    assert_eq!(detail.json()["total_clicks"], 5);
+    assert!(detail.json()["last_clicked_at"].is_string());
+
+    let qr = app.get(&format!("/api/links/{code}/qr")).await;
+    assert_eq!(qr.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn rejects_application_paths_as_aliases() {
+    let app = TestApp::spawn().await;
+
+    for alias in ["app", "login", "register", "account"] {
+        let response = app
+            .post_json(
+                "/api/links",
+                &json!({ "url": "https://example.com", "alias": alias }),
+            )
+            .await;
+        assert_eq!(response.status, StatusCode::BAD_REQUEST, "{alias}");
+        assert_eq!(response.json()["error"]["code"], "reserved_alias");
+    }
 }

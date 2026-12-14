@@ -250,6 +250,13 @@ async function request(path,options={}){
   return fetch(path,{credentials:"same-origin",...options});
 }
 
+function errorMessage(err,status){
+  const body=err&&err.error;
+  if(body&&typeof body==="object")return body.message||body.code||`HTTP ${status}`;
+  if(typeof body==="string"&&body)return body;
+  return `HTTP ${status}`;
+}
+
 async function sendCredentials(path,username,password){
   const res=await request(path,{
     method:"POST",
@@ -258,7 +265,7 @@ async function sendCredentials(path,username,password){
   });
   if(!res.ok){
     const err=await res.json().catch(()=>({}));
-    throw new Error(err.error||`HTTP ${res.status}`);
+    throw new Error(errorMessage(err,res.status));
   }
   return await res.json();
 }
@@ -281,7 +288,7 @@ const api={
     });
     if(!res.ok){
       const err=await res.json().catch(()=>({}));
-      throw new Error(err.error||`HTTP ${res.status}`);
+      throw new Error(errorMessage(err,res.status));
     }
     return await res.json();
   },

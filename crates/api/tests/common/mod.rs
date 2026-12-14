@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+use std::collections::{BTreeSet, HashMap};
 use std::net::SocketAddr;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -129,27 +130,12 @@ impl TestApp {
             None
         };
 
-        let config = Config {
+        let config = test_config(
             database_url,
             redis_url,
-            bind_addr: SocketAddr::from(([127, 0, 0, 1], 0)),
-            public_base_url: "http://localhost:8080".to_owned(),
-            database_max_connections: 5,
-            cache_ttl_seconds: options.cache_ttl_seconds,
-            rate_limit_capacity: options.rate_limit_capacity,
-            rate_limit_refill_per_second: options.rate_limit_refill_per_second,
-            click_stream_key: options.click_stream_key.clone(),
-            click_consumer_group: DEFAULT_CLICK_CONSUMER_GROUP.to_owned(),
-            click_stream_max_len: 100_000,
-            worker_consumer_name: "test-worker".to_owned(),
-            worker_batch_size: 100,
-            worker_block_ms: 5_000,
-            worker_claim_idle_ms: 60_000,
-            session_ttl_seconds: 60 * 60,
-            google_client_id: String::new(),
-            google_client_secret: String::new(),
-            google_redirect_url: String::new(),
-        };
+            options.click_stream_key.clone(),
+            &options,
+        );
 
         let router = build_router(pool.clone(), config, redis.clone(), Some(metrics_handle()));
 
@@ -199,6 +185,19 @@ impl TestApp {
                 .uri(uri)
                 .header("content-type", "application/json")
                 .body(Body::from(body.to_string()))
+                .expect("failed to build POST request"),
+        )
+        .await
+    }
+
+    /// Sends a POST with an arbitrary body and content type, for rejection tests.
+    pub async fn post_raw(&self, uri: &str, body: &str, content_type: &str) -> TestResponse {
+        self.request(
+            Request::builder()
+                .method("POST")
+                .uri(uri)
+                .header(header::CONTENT_TYPE, content_type)
+                .body(Body::from(body.to_owned()))
                 .expect("failed to build POST request"),
         )
         .await
@@ -305,6 +304,93 @@ impl TestApp {
             body: body.to_vec(),
         }
     }
+}
+
+/// Builds the same configuration used by `TestApp` without starting services.
+/// The route-inventory test only needs a router and can use a lazy pool.
+pub fn test_config(
+    database_url: String,
+    redis_url: String,
+    click_stream_key: String,
+    options: &TestOptions,
+) -> Config {
+    Config {
+        database_url,
+        redis_url,
+        bind_addr: SocketAddr::from(([127, 0, 0, 1], 0)),
+        public_base_url: "http://localhost:8080".to_owned(),
+        database_max_connections: 5,
+        cache_ttl_seconds: options.cache_ttl_seconds,
+        rate_limit_capacity: options.rate_limit_capacity,
+        rate_limit_refill_per_second: options.rate_limit_refill_per_second,
+        click_stream_key,
+        click_consumer_group: DEFAULT_CLICK_CONSUMER_GROUP.to_owned(),
+        click_stream_max_len: 100_000,
+        worker_consumer_name: "test-worker".to_owned(),
+        worker_batch_size: 100,
+        worker_block_ms: 5_000,
+        worker_claim_idle_ms: 60_000,
+        session_ttl_seconds: 60 * 60,
+        google_client_id: String::new(),
+        google_client_secret: String::new(),
+        google_redirect_url: String::new(),
+    }
+}
+
+/// Reads the registered `METHOD path` pairs from axum's `Debug` output.
+///
+/// Axum does not expose a stable route inventory, so the test parses the same
+/// representation that its `Debug` implementation prints. Only methods with an
+/// actual handler are collected; the auto-generated HEAD handler is ignored.
+pub fn registered_routes(router: &axum::Router) -> BTreeSet<String> {
+    let debug = format!("{router:?}");
+    let start = debug
+        .find("path_router: PathRouter {")
+        .expect("router debug has no path_router");
+    let end = debug
+        .find(", fallback_router:")
+        .expect("router debug has no fallback_router");
+    let section = &debug[start..end];
+    let node_at = section
+        .find(", node:")
+        .expect("path_router debug has no node");
+    let routes_section = &section[..node_at];
+    let paths_section = &section[node_at..];
+
+    let mut paths = HashMap::new();
+    for chunk in paths_section.split("RouteId(").skip(1) {
+        let close = chunk.find(')').expect("unterminated RouteId in node");
+        let id = &chunk[..close];
+        let rest = &chunk[close + 1..];
+        let first_quote = rest.find('"').expect("route path is not quoted");
+        let after_first = &rest[first_quote + 1..];
+        let last_quote = after_first
+            .find('"')
+            .expect("route path has no closing quote");
+        paths.insert(id, &after_first[..last_quote]);
+    }
+
+    let mut routes = BTreeSet::new();
+    for chunk in routes_section.split("RouteId(").skip(1) {
+        let close = chunk.find(')').expect("unterminated RouteId in routes");
+        let id = &chunk[..close];
+        let path = *paths
+            .get(id)
+            .unwrap_or_else(|| panic!("no path registered for RouteId({id})"));
+        let body = &chunk[close + 1..];
+        for (field, method) in [
+            ("get", "GET"),
+            ("post", "POST"),
+            ("put", "PUT"),
+            ("patch", "PATCH"),
+            ("delete", "DELETE"),
+        ] {
+            if body.contains(&format!("{field}: Route")) {
+                routes.insert(format!("{method} {path}"));
+            }
+        }
+    }
+    routes
 }
 
 /// The Prometheus recorder is process-global, so tests install it once and

@@ -250,3 +250,55 @@ sign-in, server-side sessions, and links owned by the account that created them.
 - Add a CSRF token if the frontend ever moves to a different origin.
 - Hide or disable the Google button when the server reports that OAuth is not
   configured, instead of letting the redirect return `404`.
+
+## B1a — API contract, capabilities and OpenAPI (2026-12-14)
+
+### Goal
+
+Turn the existing HTTP surface into an explicit, testable contract without
+touching PostgreSQL queries or migrations: a structured error envelope, a
+capabilities object for the frontend, a server-generated request id, and a
+generated OpenAPI document.
+
+### Rust concepts used
+
+- **Middleware layering:** the request-id layer is outermost so every `/api`
+  response carries the header; the envelope layer sits inside it so handler
+  errors and axum fallbacks get the same JSON shape. A nested router needs an
+  explicit fallback to keep unmatched `/api/*` paths inside those layers.
+- **`LazyLock` for the dummy hash:** the Argon2 hash used for failed logins is
+  computed once with the same default parameters as real hashes. A metrics
+  counter proves the branch ran; the test does not depend on wall-clock timing.
+- **`utoipa` derive macros:** `#[utoipa::path]` and `ToSchema` keep path
+  metadata next to the handlers and generate the OpenAPI document at compile
+  time. The `/api/auth/me` alias needed a documented wrapper because one Rust
+  function cannot implement `Path` twice with different paths.
+- **Router introspection in tests:** axum's `Debug` representation lists route
+  ids and methods. The integration test parses that representation and compares
+  it with `ApiDoc::openapi()`, so a new undocumented `/api` handler fails CI.
+- **Capabilities as a frozen frontend contract:** every `features` key has a
+  meaning and an activation phase in `docs/api-contract.md`; flags only turn
+  `true` in the commit that implements and tests the behaviour.
+
+### Trade-offs
+
+- **Generated document, handwritten prose:** utoipa prevents schema drift but
+  the endpoint table and capability meanings still need review. The route test
+  covers structure, not wording.
+- **Parsing `Debug` output:** axum exposes no stable route inventory, so the
+  test depends on a textual format. The parser is isolated in the test harness
+  and fails loudly if the format changes.
+- **No Swagger UI:** serving only JSON keeps the dependency surface small and
+  avoids exposing an interactive console in production.
+- **`google_login` is only environment-aware:** the flag cannot verify that the
+  redirect URI is registered in Google Cloud; that operator step remains manual.
+- **No SQL changes:** B1a reuses existing queries. Pagination, new columns and
+  their `.sqlx/` entries wait for B1b after the database is confirmed.
+
+### What I would revisit
+
+- Replace the `Debug`-based route inventory if axum ever exposes a public
+  introspection API.
+- Add a docs test that checks the capability keys in the contract table match
+  the serialized `Features` struct.
+- Revisit the dummy-hash counter once login volume is measured in production.

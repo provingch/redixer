@@ -2,10 +2,13 @@ pub mod auth;
 pub mod cache;
 pub mod clicks;
 pub mod error;
+pub mod extract;
 pub mod metrics;
+pub mod openapi;
 pub mod queue;
 pub mod rate_limit;
 pub mod repository;
+pub mod request_id;
 pub mod routes;
 pub mod state;
 

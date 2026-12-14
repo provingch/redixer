@@ -220,7 +220,7 @@ pub async fn daily_clicks(
 
 fn map_insert_error(error: sqlx::Error) -> ApiError {
     if is_code_conflict(&error) {
-        ApiError::Conflict("alias is already in use".to_owned())
+        ApiError::AliasTaken
     } else {
         ApiError::Database(error)
     }
@@ -317,7 +317,7 @@ pub async fn create_user(
     match result {
         Ok(row) => Ok(user_from_row(&row)),
         Err(error) if is_unique_violation(&error, "users_username_unique") => {
-            Err(ApiError::Conflict("username is already taken".to_owned()))
+            Err(ApiError::UsernameTaken)
         }
         Err(error) => Err(error.into()),
     }
@@ -381,9 +381,7 @@ pub async fn upsert_google_user(
         if let Some(existing_sub) = existing_sub
             && existing_sub != google_sub
         {
-            return Err(ApiError::Conflict(
-                "email is already linked to another account".to_owned(),
-            ));
+            return Err(ApiError::EmailLinked);
         }
 
         let id: i64 = row.get("id");
@@ -428,9 +426,7 @@ pub async fn upsert_google_user(
             Ok(row) => return Ok(user_from_row(&row)),
             Err(error) if is_unique_violation(&error, "users_username_unique") => continue,
             Err(error) if is_unique_violation(&error, "users_email_unique") => {
-                return Err(ApiError::Conflict(
-                    "email is already linked to another account".to_owned(),
-                ));
+                return Err(ApiError::EmailLinked);
             }
             Err(error) => return Err(error.into()),
         }

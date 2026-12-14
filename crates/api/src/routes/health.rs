@@ -5,19 +5,29 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use serde::Serialize;
+use utoipa::ToSchema;
 
 use crate::state::AppState;
 
 const DATABASE_CHECK_TIMEOUT: Duration = Duration::from_secs(2);
 const REDIS_CHECK_TIMEOUT: Duration = Duration::from_secs(1);
 
-#[derive(Serialize)]
-struct HealthResponse {
+#[derive(Serialize, ToSchema)]
+pub(crate) struct HealthResponse {
     status: &'static str,
     database: &'static str,
     redis: &'static str,
 }
 
+#[utoipa::path(
+    get,
+    path = "/health",
+    tags = ["meta"],
+    responses(
+        (status = 200, description = "Dependencies are reachable", body = HealthResponse),
+        (status = 503, description = "Database is down or timed out", body = HealthResponse),
+    )
+)]
 pub async fn health(State(state): State<AppState>) -> impl IntoResponse {
     // Redis is a best-effort dependency: a miss only degrades redirects to
     // PostgreSQL, so it never makes the service report unhealthy.

@@ -92,6 +92,19 @@ fn generate_qr_svg(data: &str) -> Result<String, QrError> {
 ///
 /// Looks up the link in the database; if the link is expired or deleted,
 /// returns the appropriate `ApiError`.
+#[utoipa::path(
+    get,
+    path = "/api/links/{code}/qr",
+    tags = ["links"],
+    params(("code" = String, Path, description = "Short code or custom alias")),
+    responses(
+        (status = 200, description = "SVG QR code", content_type = "image/svg+xml", body = String),
+        (status = 401, description = "Authentication required", body = crate::error::ErrorBody),
+        (status = 404, description = "Unknown or foreign link", body = crate::error::ErrorBody),
+        (status = 410, description = "Link has expired", body = crate::error::ErrorBody),
+        (status = 500, description = "Unexpected failure", body = crate::error::ErrorBody),
+    )
+)]
 pub async fn qr_code(
     State(state): State<AppState>,
     user: CurrentUser,

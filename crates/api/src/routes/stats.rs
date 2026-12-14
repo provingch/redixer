@@ -1,30 +1,32 @@
 use std::collections::HashMap;
 
 use axum::Json;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
 
 use crate::auth::CurrentUser;
-use crate::error::ApiError;
+use crate::error::{ApiError, ErrorBody};
+use crate::extract::ApiQuery;
 use crate::repository;
 use crate::state::AppState;
 
-const DEFAULT_DAYS: u32 = 7;
-const MAX_DAYS: u32 = 90;
+pub(crate) const DEFAULT_DAYS: u32 = 7;
+pub(crate) const MAX_DAYS: u32 = 90;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
 pub struct StatsQuery {
     days: Option<u32>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 pub struct DailyClicksResponse {
     date: NaiveDate,
     clicks: i64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 pub struct StatsResponse {
     code: String,
     total_clicks: i64,
@@ -34,11 +36,27 @@ pub struct StatsResponse {
     daily: Vec<DailyClicksResponse>,
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/links/{code}/stats",
+    tags = ["analytics"],
+    params(
+        ("code" = String, Path, description = "Short code or custom alias"),
+        ("days" = Option<u32>, Query, description = "Window length, 1-90; defaults to 7"),
+    ),
+    responses(
+        (status = 200, description = "Daily click series for the requested window", body = StatsResponse),
+        (status = 400, description = "Invalid window", body = ErrorBody),
+        (status = 401, description = "Authentication required", body = ErrorBody),
+        (status = 404, description = "Unknown or foreign link", body = ErrorBody),
+        (status = 500, description = "Unexpected failure", body = ErrorBody),
+    )
+)]
 pub async fn link_stats(
     State(state): State<AppState>,
     user: CurrentUser,
     Path(code): Path<String>,
-    Query(query): Query<StatsQuery>,
+    ApiQuery(query): ApiQuery<StatsQuery>,
 ) -> Result<Json<StatsResponse>, ApiError> {
     let days = query.days.unwrap_or(DEFAULT_DAYS);
     if !(1..=MAX_DAYS).contains(&days) {

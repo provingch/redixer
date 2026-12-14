@@ -164,3 +164,86 @@ async fn users_only_see_and_modify_their_own_links() {
     let redirect = app.get(&format!("/{code}")).await;
     assert_eq!(redirect.status, StatusCode::FOUND);
 }
+
+/// Reads the counter from /metrics so the test proves the dummy verification
+/// branch ran instead of relying on unstable wall-clock timings.
+async fn dummy_verifications(app: &common::TestApp) -> f64 {
+    let response = app.get("/metrics").await;
+    assert_eq!(response.status, StatusCode::OK);
+
+    response
+        .text()
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix("redixer_login_dummy_verifications_total ")
+                .map(|value| value.parse::<f64>().expect("counter value"))
+        })
+        .unwrap_or(0.0)
+}
+
+#[tokio::test]
+async fn logins_without_a_stored_hash_still_run_argon2_verification() {
+    let app = TestApp::spawn().await;
+    let before = dummy_verifications(&app).await;
+
+    let unknown = app
+        .post_json(
+            "/api/auth/login",
+            &json!({ "username": unique_code("nobody"), "password": password() }),
+        )
+        .await;
+    assert_eq!(unknown.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(unknown.json()["error"]["code"], "invalid_credentials");
+
+    let username = unique_code("google-only");
+    sqlx::query("INSERT INTO users (username, google_sub) VALUES ($1, $2)")
+        .bind(&username)
+        .bind(format!("google-{}", unique_code("sub")))
+        .execute(&app.pool)
+        .await
+        .expect("failed to create a google-only user");
+
+    let google_only = app
+        .post_json(
+            "/api/auth/login",
+            &json!({ "username": username, "password": password() }),
+        )
+        .await;
+    assert_eq!(google_only.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(google_only.json()["error"]["code"], "invalid_credentials");
+
+    assert!(dummy_verifications(&app).await >= before + 2.0);
+}
+
+#[tokio::test]
+async fn me_alias_matches_the_legacy_auth_me_route() {
+    let app = TestApp::spawn().await;
+    let username = unique_code("me-user");
+
+    let registered = app
+        .post_json(
+            "/api/auth/register",
+            &json!({ "username": username, "password": password() }),
+        )
+        .await;
+    assert_eq!(registered.status, StatusCode::CREATED);
+    let cookie = registered
+        .header("set-cookie")
+        .expect("missing session cookie")
+        .split(';')
+        .next()
+        .expect("empty set-cookie")
+        .to_owned();
+
+    let me = app.get_with_cookie("/api/me", &cookie).await;
+    let legacy = app.get_with_cookie("/api/auth/me", &cookie).await;
+
+    assert_eq!(me.status, StatusCode::OK);
+    assert_eq!(legacy.status, StatusCode::OK);
+    assert_eq!(me.json(), legacy.json());
+    assert_eq!(me.json()["username"], username);
+
+    let anonymous = app.get_with_cookie("/api/me", "").await;
+    assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(anonymous.json()["error"]["code"], "unauthorized");
+}

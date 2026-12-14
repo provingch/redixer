@@ -1,4 +1,5 @@
 pub mod account;
+pub mod capabilities;
 pub mod health;
 pub mod home;
 pub mod links;
@@ -23,6 +24,10 @@ async fn favicon() -> impl axum::response::IntoResponse {
     )
 }
 
+async fn api_not_found() -> crate::error::ApiError {
+    crate::error::ApiError::RouteNotFound
+}
+
 pub fn router(state: AppState) -> Router {
     // Only the management API is rate limited. Redirects are the hot read path
     // and stay outside this nested router.
@@ -30,9 +35,12 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/register", post(account::register))
         .route("/auth/login", post(account::login))
         .route("/auth/logout", post(account::logout))
-        .route("/auth/me", get(account::me))
+        .route("/auth/me", get(account::legacy_me))
         .route("/auth/google/start", get(account::google_start))
         .route("/auth/google/callback", get(account::google_callback))
+        .route("/me", get(account::me))
+        .route("/capabilities", get(capabilities::capabilities))
+        .route("/openapi.json", get(crate::openapi::openapi))
         .route("/links", post(links::create_link))
         .route("/links", get(links::list_links))
         .route(
@@ -44,7 +52,17 @@ pub fn router(state: AppState) -> Router {
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             rate_limit::enforce,
-        ));
+        ))
+        // An explicit fallback is what `nest` uses for unmatched paths under
+        // its prefix. Without it the parent's default fallback answers outside
+        // this layer and the response would not be enveloped.
+        .fallback(api_not_found)
+        // Applied to every response under `/api`, so extractor rejections and
+        // service errors keep the error envelope.
+        .layer(middleware::from_fn(crate::error::envelope_errors))
+        // Outermost: every API response, successful or not, carries the id
+        // that the server-side logs use for this request.
+        .layer(middleware::from_fn(crate::request_id::attach));
 
     Router::<AppState>::new()
         .nest("/api", api)

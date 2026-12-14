@@ -1,22 +1,71 @@
+use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use chrono::Utc;
+use serde::Serialize;
+use utoipa::ToSchema;
 
 use crate::cache::CachedEntry;
-use crate::error::ApiError;
 use crate::repository::{self, RedirectTarget};
 use crate::state::AppState;
 
+/// Errors produced by the redirect path.
+///
+/// The redirect is not part of the API contract: it keeps the pre-B1 body
+/// shape (`{ "error": "<message>" }`) and never uses the `/api` envelope.
+#[derive(Debug)]
+pub enum RedirectError {
+    NotFound,
+    Gone,
+    Internal,
+}
+
+impl From<sqlx::Error> for RedirectError {
+    fn from(error: sqlx::Error) -> Self {
+        tracing::error!(error = %error, "database error while resolving redirect");
+        Self::Internal
+    }
+}
+
+impl IntoResponse for RedirectError {
+    fn into_response(self) -> Response {
+        let (status, message) = match self {
+            Self::NotFound => (StatusCode::NOT_FOUND, "link not found"),
+            Self::Gone => (StatusCode::GONE, "link has expired"),
+            Self::Internal => (StatusCode::INTERNAL_SERVER_ERROR, "internal server error"),
+        };
+
+        (status, Json(RedirectErrorBody { error: message })).into_response()
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub(crate) struct RedirectErrorBody {
+    error: &'static str,
+}
+
+#[utoipa::path(
+    get,
+    path = "/{code}",
+    tags = ["redirect"],
+    params(("code" = String, Path, description = "Short code or custom alias")),
+    responses(
+        (status = 302, description = "Redirect to the stored target URL; Location header is set"),
+        (status = 404, description = "Link not found", body = RedirectErrorBody),
+        (status = 410, description = "Link has expired", body = RedirectErrorBody),
+        (status = 500, description = "Unexpected failure", body = RedirectErrorBody),
+    )
+)]
 pub async fn redirect(
     State(state): State<AppState>,
     Path(code): Path<String>,
-) -> Result<Response, ApiError> {
+) -> Result<Response, RedirectError> {
     let target = resolve_target(&state, &code).await?;
 
     if is_expired(target.expires_at) {
         metrics::counter!("redixer_redirect_expired_total").increment(1);
-        return Err(ApiError::Gone);
+        return Err(RedirectError::Gone);
     }
 
     // Analytic writes stay off the redirect's critical path: a Redis failure
@@ -40,7 +89,7 @@ pub async fn redirect(
 
 /// Reads the redirect from the cache or PostgreSQL, populating the cache on a
 /// miss. Expiration is checked by the caller so both paths behave the same.
-async fn resolve_target(state: &AppState, code: &str) -> Result<RedirectTarget, ApiError> {
+async fn resolve_target(state: &AppState, code: &str) -> Result<RedirectTarget, RedirectError> {
     if let Some(cache) = &state.cache {
         match cache.get(code).await {
             Ok(Some(CachedEntry::Link {
@@ -55,7 +104,7 @@ async fn resolve_target(state: &AppState, code: &str) -> Result<RedirectTarget, 
             }
             Ok(Some(CachedEntry::Deleted)) => {
                 metrics::counter!("redixer_redirect_not_found_total").increment(1);
-                return Err(ApiError::NotFound);
+                return Err(RedirectError::NotFound);
             }
             Ok(None) => {
                 metrics::counter!("redixer_redirect_cache_misses_total").increment(1);
@@ -73,7 +122,7 @@ async fn resolve_target(state: &AppState, code: &str) -> Result<RedirectTarget, 
 
     let Some(target) = repository::find_redirect(&state.pool, code).await? else {
         metrics::counter!("redixer_redirect_not_found_total").increment(1);
-        return Err(ApiError::NotFound);
+        return Err(RedirectError::NotFound);
     };
 
     if let Some(cache) = &state.cache
@@ -95,14 +144,14 @@ fn is_expired(expires_at: Option<chrono::DateTime<Utc>>) -> bool {
     expires_at.is_some_and(|expires_at| expires_at <= Utc::now())
 }
 
-fn redirect_response(target_url: &str, code: &str) -> Result<Response, ApiError> {
+fn redirect_response(target_url: &str, code: &str) -> Result<Response, RedirectError> {
     let location = HeaderValue::from_str(target_url).map_err(|error| {
         tracing::error!(
             error = %error,
             code = %code,
             "stored target is not a valid Location header"
         );
-        ApiError::Internal
+        RedirectError::Internal
     })?;
 
     let mut response = StatusCode::FOUND.into_response();

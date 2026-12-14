@@ -143,7 +143,7 @@ async fn rejects_invalid_stats_windows() {
 
     let too_small = app.get(&format!("/api/links/{code}/stats?days=0")).await;
     assert_eq!(too_small.status, StatusCode::BAD_REQUEST);
-    assert_eq!(too_small.json()["error"], "days must be between 1 and 90");
+    assert_eq!(too_small.json()["error"]["code"], "invalid_request");
 
     let too_large = app.get(&format!("/api/links/{code}/stats?days=91")).await;
     assert_eq!(too_large.status, StatusCode::BAD_REQUEST);
