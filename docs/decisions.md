@@ -127,7 +127,9 @@ new query.
 and `limits`. A flag becomes `true` only in the commit that implements and
 tests the behaviour it describes; it never advertises a planned feature.
 `google_login` is computed at runtime from the OAuth configuration, so an
-unconfigured deployment reports `false`.
+unconfigured deployment reports `false`. It only checks that the three values
+are defined; it cannot know whether the redirect URI is registered in Google
+Cloud, so `redirect_uri_mismatch` can still happen when the flag is `true`.
 
 B1 ships `password_login`, `link_create`, `alias`, `expiry_date`,
 `soft_delete` and `stats_daily` as `true`. `list_query` becomes `true` in B1b.
@@ -147,10 +149,7 @@ list is case-sensitive and includes `api`, `assets`, `docs`, `favicon.ico`,
 Before deploying new reserved aliases, run:
 
 ```sql
-SELECT code FROM links
-WHERE code IN ('app', 'p', 'assets', 'login', 'register', 'account',
-              'favicon.ico', 'robots.txt', 'config.json',
-              'manifest.webmanifest', 'index.html');
+SELECT code FROM links WHERE code IN ('api','assets','docs','favicon.ico','health','metrics','robots.txt','app','p','login','register','account','config.json','manifest.webmanifest','index.html') ORDER BY code;
 ```
 
 Generated codes are base62 and cannot collide, but custom aliases could. A
