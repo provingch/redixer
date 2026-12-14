@@ -73,6 +73,7 @@ Codes shipped in B1:
 | Username already taken | 409 | `username_taken` |
 | Email already linked to another account | 409 | `email_linked` |
 | Unknown or foreign resource | 404 | `not_found` |
+| Unsupported method on a known API path | 405 | `method_not_allowed` |
 | Expired link | 410 | `link_expired` |
 | Rate limit exceeded | 429 | `rate_limited` |
 | Missing or invalid session | 401 | `unauthorized` |
@@ -86,6 +87,22 @@ methods return 405 `method_not_allowed`, both inside the envelope. A safety-net
 middleware wraps any remaining non-JSON error response produced under `/api/*`
 (for example 413 payloads) so nothing leaks outside the contract. Useful
 headers such as `Allow` and `Retry-After` are preserved.
+
+Codes added while implementing B1, beyond the originally approved list, are
+`invalid_request` (400, extractor rejections and unclassified bad input),
+`invalid_pagination` (400, pagination outside its bounds; enforced in B1b),
+`email_linked` (409, a verified Google identity already belongs to another
+account) and `method_not_allowed` (405, unsupported method on a known API
+path). Unknown `/api/*` paths reuse `not_found`.
+
+Only `/api/*` uses this envelope. The redirect `GET /{code}` keeps its pre-B1
+body, `{ "error": "<message>" }`, including `not_found` (404) and
+`link_expired` (410), so scanners never receive the API envelope.
+
+Every `/api/*` response carries an `x-request-id` header. Server errors echo
+the same value in `details.request_id` and log it with the internal error, so a
+report can be correlated with the logs without exposing the cause to the
+client.
 
 This is a breaking change for clients that read `error` as a string. The
 embedded HTML frontend is updated in the same commit.
