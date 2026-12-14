@@ -133,6 +133,9 @@ B1 ships `password_login`, `link_create`, `alias`, `expiry_date`,
 `soft_delete` and `stats_daily` as `true`. `list_query` becomes `true` in B1b.
 Everything else (dynamic QR, names, statuses, scan limits, rich analytics,
 public stats, tags, CSV import, smart routing, abuse reporting) stays `false`.
+`limits` reports the constraints the handlers actually enforce: URL length,
+alias length and the stats window. Listing limits join the object in B1b,
+together with the endpoint that enforces them.
 
 ## D6 — Reserved aliases
 

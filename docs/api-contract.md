@@ -89,3 +89,48 @@ Notes:
 outside their bounds return 400 `invalid_pagination`; they are never silently
 clamped. Optional filters are `q` (search) and `status`. Results are ordered
 newest first with `id` as a stable tiebreaker. The envelope ships in B1b.
+
+## Capabilities
+
+`GET /api/capabilities` requires no authentication. It only reads
+configuration; it never queries PostgreSQL or Redis, so it also answers while
+a dependency is down.
+
+```json
+{
+  "public_base_url": "https://redixer.zapto.org",
+  "features": {
+    "password_login": true,
+    "google_login": false,
+    "link_create": true,
+    "alias": true,
+    "expiry_date": true,
+    "soft_delete": true,
+    "stats_daily": true,
+    "list_query": false,
+    "dynamic_qr": false,
+    "link_name": false,
+    "link_status": false,
+    "scan_limit": false,
+    "rich_analytics": false,
+    "public_stats": false,
+    "tags": false,
+    "csv_import": false,
+    "smart_routing": false,
+    "abuse_reporting": false
+  },
+  "limits": {
+    "url_max_length": 2048,
+    "alias_min_length": 3,
+    "alias_max_length": 32,
+    "stats_default_days": 7,
+    "stats_max_days": 90
+  }
+}
+```
+
+A flag becomes `true` only in the change that implements and tests the
+behaviour it describes; planned work is never advertised. `google_login` is
+computed at runtime and stays `false` when the OAuth client id, secret or
+redirect URL is missing. `list_query` turns `true` in B1b, with the listing
+envelope.

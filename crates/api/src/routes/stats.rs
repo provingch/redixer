@@ -11,8 +11,8 @@ use crate::extract::ApiQuery;
 use crate::repository;
 use crate::state::AppState;
 
-const DEFAULT_DAYS: u32 = 7;
-const MAX_DAYS: u32 = 90;
+pub(crate) const DEFAULT_DAYS: u32 = 7;
+pub(crate) const MAX_DAYS: u32 = 90;
 
 #[derive(Debug, Deserialize)]
 pub struct StatsQuery {

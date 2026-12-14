@@ -1,4 +1,5 @@
 pub mod account;
+pub mod capabilities;
 pub mod health;
 pub mod home;
 pub mod links;
@@ -37,6 +38,7 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/me", get(account::me))
         .route("/auth/google/start", get(account::google_start))
         .route("/auth/google/callback", get(account::google_callback))
+        .route("/capabilities", get(capabilities::capabilities))
         .route("/links", post(links::create_link))
         .route("/links", get(links::list_links))
         .route(
