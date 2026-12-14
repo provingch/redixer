@@ -538,4 +538,71 @@ mod tests {
         assert_eq!(response.status(), StatusCode::NO_CONTENT);
         assert!(response.headers().contains_key(request_id::HEADER));
     }
+
+    #[tokio::test]
+    async fn successful_responses_are_not_rewritten() {
+        let app = Router::new()
+            .route(
+                "/created",
+                get(|| async { (StatusCode::CREATED, "created by the handler") }),
+            )
+            .layer(middleware::from_fn(envelope_errors));
+
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/created")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+
+        assert_eq!(response.status(), StatusCode::CREATED);
+        assert_eq!(
+            response.headers()[header::CONTENT_TYPE],
+            "text/plain; charset=utf-8"
+        );
+        let body = response
+            .into_body()
+            .collect()
+            .await
+            .expect("body")
+            .to_bytes();
+        assert_eq!(&body[..], b"created by the handler");
+    }
+
+    #[tokio::test]
+    async fn existing_json_error_envelopes_pass_through_untouched() {
+        let app = Router::new()
+            .route(
+                "/custom",
+                get(|| async {
+                    (
+                        StatusCode::BAD_REQUEST,
+                        Json(json!({
+                            "error": { "code": "custom_code", "message": "custom message" }
+                        })),
+                    )
+                }),
+            )
+            .layer(middleware::from_fn(envelope_errors));
+
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/custom")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let body = json_body(response).await;
+        assert_eq!(
+            body,
+            json!({ "error": { "code": "custom_code", "message": "custom message" } })
+        );
+    }
 }
