@@ -1,0 +1,145 @@
+# Decisions
+
+Architecture and API decisions that are easy to lose track of. Each entry
+records the choice, the reason, and what it rules out.
+
+## D1 — B1 is a delta on the running service
+
+The repository already contains the original backend phases (redirect, Redis
+cache, analytics worker, accounts, metrics) and is deployed. B1 therefore does
+not rebuild anything: it adds the API contract, capability flags, a structured
+error envelope, the `/api/me` alias and pagination to the existing handlers.
+
+B1 does not touch the redirect path or the cache format. The additive columns
+for dynamic QR codes (`name`, `status`, `max_scans`, `updated_at`) are applied
+in B1 but stay inert and are reported as unsupported by `/api/capabilities`
+until phase B2 implements and tests them.
+
+PNG and PDF rendering are not part of the backend. The frontend draws styled
+QR codes in the browser; the backend only serves SVG.
+
+## D2 — OpenAPI is generated with utoipa
+
+The document is generated from the handlers with `utoipa` 6.0.0 instead of
+being written by hand:
+
+- Released 2026-09-22, more than two weeks before adoption.
+- MSRV 1.88, below the workspace's 1.94.
+- MIT OR Apache-2.0; the only added dependency is the `utoipa-gen` proc macro.
+- Deriving the document from the handlers prevents the contract and the code
+  from drifting apart.
+
+`GET /api/openapi.json` serves the document. There is no Swagger UI in
+production. `/metrics`, `/`, `/favicon.ico` and static assets are excluded
+because they are operational or frontend routes, not API surface. `/health`,
+the redirect `GET /{code}` and every `/api/*` route are documented.
+
+## D3 — Structured error envelope
+
+Every `/api/*` response with a 4xx or 5xx status uses one shape:
+
+```json
+{
+  "error": {
+    "code": "invalid_url",
+    "message": "url is not a valid absolute URL",
+    "details": null
+  }
+}
+```
+
+`details` is optional and omitted when absent. `code` values are stable,
+English, snake_case API surface; adding new codes is backwards compatible,
+renaming one is not.
+
+Codes shipped in B1:
+
+| Situation | HTTP | `code` |
+| --- | --- | --- |
+| Empty URL | 400 | `url_required` |
+| URL longer than 2048 characters | 400 | `url_too_long` |
+| Unparseable URL | 400 | `invalid_url` |
+| Scheme other than http/https | 400 | `invalid_url_scheme` |
+| Credentials in the URL | 400 | `url_credentials_not_allowed` |
+| URL without a host | 400 | `url_missing_host` |
+| Localhost or private destination | 400 | `blocked_host` |
+| Alias length outside 3–32 | 400 | `invalid_alias_length` |
+| Alias with invalid characters | 400 | `invalid_alias_characters` |
+| Reserved alias | 400 | `reserved_alias` |
+| Expiration in the past | 400 | `expiration_in_past` |
+| Generic bad request | 400 | `invalid_request` |
+| Pagination outside its bounds | 400 | `invalid_pagination` |
+| Alias already in use | 409 | `alias_taken` |
+| Username already taken | 409 | `username_taken` |
+| Email already linked to another account | 409 | `email_linked` |
+| Unknown or foreign resource | 404 | `not_found` |
+| Expired link | 410 | `link_expired` |
+| Rate limit exceeded | 429 | `rate_limited` |
+| Missing or invalid session | 401 | `unauthorized` |
+| Wrong credentials | 401 | `invalid_credentials` |
+| Unexpected failure | 500 | `internal_error` |
+
+Axum extractor rejections are mapped explicitly: malformed JSON, invalid query
+parameters and wrong content types return 400 `invalid_request` with the same
+envelope. Unknown paths under `/api/*` return 404 `not_found`, and unsupported
+methods return 405 `method_not_allowed`, both inside the envelope. A safety-net
+middleware wraps any remaining non-JSON error response produced under `/api/*`
+(for example 413 payloads) so nothing leaks outside the contract. Useful
+headers such as `Allow` and `Retry-After` are preserved.
+
+This is a breaking change for clients that read `error` as a string. The
+embedded HTML frontend is updated in the same commit.
+
+## D4 — Listing envelope
+
+`GET /api/links` returns:
+
+```json
+{ "items": [], "total": 0, "limit": 20, "offset": 0 }
+```
+
+Defaults: `limit` 20, maximum 100, `offset` 0. Out-of-range values return 400
+`invalid_pagination`; values are never silently clamped. Filters are `q`
+(search) and `status`. Results are ordered newest first with `id` as a stable
+tiebreaker. Pagination is implemented in B1b because it needs a migration and a
+new query.
+
+## D5 — Capabilities are honest
+
+`GET /api/capabilities` returns the public base URL, a flat `features` object
+and `limits`. A flag becomes `true` only in the commit that implements and
+tests the behaviour it describes; it never advertises a planned feature.
+`google_login` is computed at runtime from the OAuth configuration, so an
+unconfigured deployment reports `false`.
+
+B1 ships `password_login`, `link_create`, `alias`, `expiry_date`,
+`soft_delete` and `stats_daily` as `true`. `list_query` becomes `true` in B1b.
+Everything else (dynamic QR, names, statuses, scan limits, rich analytics,
+public stats, tags, CSV import, smart routing, abuse reporting) stays `false`.
+
+## D6 — Reserved aliases
+
+Paths owned by the service and the frontend cannot be used as aliases. The
+list is case-sensitive and includes `api`, `assets`, `docs`, `favicon.ico`,
+`health`, `metrics`, `robots.txt`, plus `app`, `p`, `login`, `register`,
+`account`, `config.json`, `manifest.webmanifest` and `index.html`.
+
+Before deploying new reserved aliases, run:
+
+```sql
+SELECT code FROM links
+WHERE code IN ('app', 'p', 'assets', 'login', 'register', 'account',
+              'favicon.ico', 'robots.txt', 'config.json',
+              'manifest.webmanifest', 'index.html');
+```
+
+Generated codes are base62 and cannot collide, but custom aliases could. A
+collision stops the deployment: links whose QR codes are already printed are
+never renamed.
+
+## D7 — SQLx offline cache is generated, never written by hand
+
+CI compiles with `SQLX_OFFLINE=true` and reads `.sqlx/`. Whenever a `query!`
+macro changes, the cache is regenerated with `cargo sqlx prepare --workspace`
+against a migrated database and committed. Runtime `sqlx::query` calls do not
+need the cache.
