@@ -40,6 +40,7 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/google/callback", get(account::google_callback))
         .route("/me", get(account::me))
         .route("/capabilities", get(capabilities::capabilities))
+        .route("/openapi.json", get(crate::openapi::openapi))
         .route("/links", post(links::create_link))
         .route("/links", get(links::list_links))
         .route(
