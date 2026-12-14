@@ -4,6 +4,7 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use chrono::Utc;
 use serde::Serialize;
+use utoipa::ToSchema;
 
 use crate::cache::CachedEntry;
 use crate::repository::{self, RedirectTarget};
@@ -39,11 +40,23 @@ impl IntoResponse for RedirectError {
     }
 }
 
-#[derive(Serialize)]
-struct RedirectErrorBody {
+#[derive(Serialize, ToSchema)]
+pub(crate) struct RedirectErrorBody {
     error: &'static str,
 }
 
+#[utoipa::path(
+    get,
+    path = "/{code}",
+    tags = ["redirect"],
+    params(("code" = String, Path, description = "Short code or custom alias")),
+    responses(
+        (status = 302, description = "Redirect to the stored target URL; Location header is set"),
+        (status = 404, description = "Link not found", body = RedirectErrorBody),
+        (status = 410, description = "Link has expired", body = RedirectErrorBody),
+        (status = 500, description = "Unexpected failure", body = RedirectErrorBody),
+    )
+)]
 pub async fn redirect(
     State(state): State<AppState>,
     Path(code): Path<String>,

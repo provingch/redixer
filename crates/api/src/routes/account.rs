@@ -14,9 +14,10 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
 use url::Url;
+use utoipa::ToSchema;
 
 use crate::auth::{self, CurrentUser, OAUTH_COOKIE, SESSION_COOKIE, random_token, sha256_base64};
-use crate::error::ApiError;
+use crate::error::{ApiError, ErrorBody};
 use crate::extract::{ApiJson, ApiQuery};
 use crate::repository;
 use crate::state::AppState;
@@ -29,13 +30,13 @@ const MAX_PASSWORD_LEN: usize = 128;
 const MIN_USERNAME_LEN: usize = 3;
 const MAX_USERNAME_LEN: usize = 32;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
 pub struct CredentialsRequest {
     username: String,
     password: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 pub struct UserResponse {
     id: i64,
     username: String,
@@ -83,6 +84,19 @@ fn issue_session(jar: CookieJar, token: String, ttl_seconds: u64, secure: bool) 
     jar.add(auth::session_cookie(token, ttl_seconds, secure))
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/auth/register",
+    tags = ["account"],
+    request_body = CredentialsRequest,
+    responses(
+        (status = 201, description = "Account created and session cookie issued", body = UserResponse),
+        (status = 400, description = "Invalid credentials payload", body = ErrorBody),
+        (status = 409, description = "Username already taken", body = ErrorBody),
+        (status = 429, description = "Rate limit exceeded", body = ErrorBody),
+        (status = 500, description = "Unexpected failure", body = ErrorBody),
+    )
+)]
 pub async fn register(
     State(state): State<AppState>,
     jar: CookieJar,
@@ -106,6 +120,19 @@ pub async fn register(
     Ok((StatusCode::CREATED, jar, Json(UserResponse::from(user))).into_response())
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/auth/login",
+    tags = ["account"],
+    request_body = CredentialsRequest,
+    responses(
+        (status = 200, description = "Signed in and session cookie issued", body = UserResponse),
+        (status = 400, description = "Invalid credentials payload", body = ErrorBody),
+        (status = 401, description = "Invalid username or password", body = ErrorBody),
+        (status = 429, description = "Rate limit exceeded", body = ErrorBody),
+        (status = 500, description = "Unexpected failure", body = ErrorBody),
+    )
+)]
 pub async fn login(
     State(state): State<AppState>,
     jar: CookieJar,
@@ -136,6 +163,15 @@ pub async fn login(
     Ok((jar, Json(UserResponse::from(user))).into_response())
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/auth/logout",
+    tags = ["account"],
+    responses(
+        (status = 204, description = "Session removed"),
+        (status = 500, description = "Unexpected failure", body = ErrorBody),
+    )
+)]
 pub async fn logout(State(state): State<AppState>, jar: CookieJar) -> Result<Response, ApiError> {
     if let Some(cookie) = jar.get(SESSION_COOKIE) {
         auth::delete_session(&state.pool, cookie.value()).await?;
@@ -148,11 +184,36 @@ pub async fn logout(State(state): State<AppState>, jar: CookieJar) -> Result<Res
     Ok((jar, StatusCode::NO_CONTENT).into_response())
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/me",
+    tags = ["account"],
+    responses(
+        (status = 200, description = "Current account", body = UserResponse),
+        (status = 401, description = "Authentication required", body = ErrorBody),
+        (status = 500, description = "Unexpected failure", body = ErrorBody),
+    )
+)]
 pub async fn me(user: CurrentUser) -> Json<UserResponse> {
     Json(UserResponse {
         id: user.id,
         username: user.username,
     })
+}
+
+/// Legacy alias kept for existing clients; `GET /api/me` is the documented path.
+#[utoipa::path(
+    get,
+    path = "/api/auth/me",
+    tags = ["account"],
+    responses(
+        (status = 200, description = "Current account", body = UserResponse),
+        (status = 401, description = "Authentication required", body = ErrorBody),
+        (status = 500, description = "Unexpected failure", body = ErrorBody),
+    )
+)]
+pub async fn legacy_me(user: CurrentUser) -> Json<UserResponse> {
+    me(user).await
 }
 
 // ---------------------------------------------------------------------------
@@ -187,6 +248,16 @@ struct UserInfo {
 
 /// Redirects the browser to Google with state and PKCE values stored in a
 /// short-lived `HttpOnly` cookie.
+#[utoipa::path(
+    get,
+    path = "/api/auth/google/start",
+    tags = ["account"],
+    responses(
+        (status = 307, description = "Redirect to Google with state and PKCE"),
+        (status = 404, description = "Google sign-in is not configured", body = ErrorBody),
+        (status = 500, description = "Unexpected failure", body = ErrorBody),
+    )
+)]
 pub async fn google_start(State(state): State<AppState>) -> Result<Response, ApiError> {
     if !state.config.google_oauth_enabled() {
         return Err(ApiError::NotFound);
@@ -226,6 +297,20 @@ pub async fn google_start(State(state): State<AppState>) -> Result<Response, Api
 /// Validates the callback, exchanges the code, creates the session, and sends
 /// the browser back to the app. Failures redirect with a generic flag so the
 /// UI can show a message without leaking provider details.
+#[utoipa::path(
+    get,
+    path = "/api/auth/google/callback",
+    tags = ["account"],
+    params(
+        ("code" = Option<String>, Query, description = "Authorization code returned by Google"),
+        ("state" = Option<String>, Query, description = "State value returned by Google"),
+        ("error" = Option<String>, Query, description = "Error flag returned by Google"),
+    ),
+    responses(
+        (status = 303, description = "Redirect to the app, with ?auth_error=google on failure"),
+        (status = 500, description = "Unexpected failure", body = ErrorBody),
+    )
+)]
 pub async fn google_callback(
     State(state): State<AppState>,
     ApiQuery(query): ApiQuery<GoogleCallbackQuery>,

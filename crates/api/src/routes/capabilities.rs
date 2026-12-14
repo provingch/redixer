@@ -8,10 +8,20 @@ use axum::extract::State;
 use redixer_core::short_code::{MAX_ALIAS_LEN, MIN_ALIAS_LEN};
 use redixer_core::validation::MAX_URL_LENGTH;
 use serde::Serialize;
+use utoipa::ToSchema;
 
 use crate::routes::stats::{DEFAULT_DAYS, MAX_DAYS};
 use crate::state::AppState;
 
+#[utoipa::path(
+    get,
+    path = "/api/capabilities",
+    tags = ["meta"],
+    responses(
+        (status = 200, description = "Runtime features and limits", body = CapabilitiesResponse),
+        (status = 500, description = "Unexpected failure", body = crate::error::ErrorBody),
+    )
+)]
 pub async fn capabilities(State(state): State<AppState>) -> Json<CapabilitiesResponse> {
     Json(CapabilitiesResponse {
         public_base_url: state.config.public_base_url.clone(),
@@ -45,7 +55,7 @@ pub async fn capabilities(State(state): State<AppState>) -> Json<CapabilitiesRes
     })
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 pub struct CapabilitiesResponse {
     /// Base used for generated short URLs and QR payloads.
     pub public_base_url: String,
@@ -55,7 +65,7 @@ pub struct CapabilitiesResponse {
 
 /// A flag is `true` only when the behaviour is implemented and covered by
 /// tests. Planned features stay `false`.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 pub struct Features {
     pub password_login: bool,
     /// Runtime value: `false` unless Google OAuth is fully configured.
@@ -79,7 +89,7 @@ pub struct Features {
     pub abuse_reporting: bool,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 pub struct Limits {
     pub url_max_length: usize,
     pub alias_min_length: usize,

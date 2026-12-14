@@ -7,6 +7,7 @@ use redixer_core::ValidationError;
 use serde::Serialize;
 use serde_json::{Value, json};
 use thiserror::Error;
+use utoipa::ToSchema;
 
 use crate::request_id;
 
@@ -165,12 +166,12 @@ impl IntoResponse for ApiError {
 }
 
 /// Response shape shared by every API error.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 pub struct ErrorBody {
     pub error: ErrorDetail,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 pub struct ErrorDetail {
     pub code: String,
     pub message: String,

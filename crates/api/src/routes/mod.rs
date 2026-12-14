@@ -35,7 +35,7 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/register", post(account::register))
         .route("/auth/login", post(account::login))
         .route("/auth/logout", post(account::logout))
-        .route("/auth/me", get(account::me))
+        .route("/auth/me", get(account::legacy_me))
         .route("/auth/google/start", get(account::google_start))
         .route("/auth/google/callback", get(account::google_callback))
         .route("/me", get(account::me))

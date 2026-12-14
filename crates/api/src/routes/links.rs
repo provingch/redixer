@@ -6,14 +6,15 @@ use chrono::{DateTime, Utc};
 use redixer_core::Config;
 use redixer_core::validation::{validate_alias, validate_expiration, validate_target_url};
 use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
 
 use crate::auth::CurrentUser;
-use crate::error::ApiError;
+use crate::error::{ApiError, ErrorBody};
 use crate::extract::ApiJson;
 use crate::repository;
 use crate::state::AppState;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
 pub struct CreateLinkRequest {
     url: String,
     #[serde(default)]
@@ -22,7 +23,7 @@ pub struct CreateLinkRequest {
     expires_at: Option<DateTime<Utc>>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 pub struct LinkResponse {
     code: String,
     short_url: String,
@@ -62,6 +63,20 @@ impl LinkResponse {
     }
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/links",
+    tags = ["links"],
+    request_body = CreateLinkRequest,
+    responses(
+        (status = 201, description = "Link created", body = LinkResponse),
+        (status = 400, description = "Invalid URL, alias or expiration", body = ErrorBody),
+        (status = 401, description = "Authentication required", body = ErrorBody),
+        (status = 409, description = "Alias already in use", body = ErrorBody),
+        (status = 429, description = "Rate limit exceeded", body = ErrorBody),
+        (status = 500, description = "Unexpected failure", body = ErrorBody),
+    )
+)]
 pub async fn create_link(
     State(state): State<AppState>,
     user: CurrentUser,
@@ -92,6 +107,19 @@ pub async fn create_link(
     ))
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/links/{code}",
+    tags = ["links"],
+    params(("code" = String, Path, description = "Short code or custom alias")),
+    responses(
+        (status = 200, description = "Link detail with QR URL and click counters", body = LinkResponse),
+        (status = 401, description = "Authentication required", body = ErrorBody),
+        (status = 404, description = "Unknown or foreign link", body = ErrorBody),
+        (status = 410, description = "Link has expired", body = ErrorBody),
+        (status = 500, description = "Unexpected failure", body = ErrorBody),
+    )
+)]
 pub async fn get_link(
     State(state): State<AppState>,
     user: CurrentUser,
@@ -109,6 +137,18 @@ pub async fn get_link(
     Ok(Json(response))
 }
 
+#[utoipa::path(
+    delete,
+    path = "/api/links/{code}",
+    tags = ["links"],
+    params(("code" = String, Path, description = "Short code or custom alias")),
+    responses(
+        (status = 204, description = "Link soft-deleted"),
+        (status = 401, description = "Authentication required", body = ErrorBody),
+        (status = 404, description = "Unknown or foreign link", body = ErrorBody),
+        (status = 500, description = "Unexpected failure", body = ErrorBody),
+    )
+)]
 pub async fn delete_link(
     State(state): State<AppState>,
     user: CurrentUser,
@@ -135,6 +175,17 @@ pub async fn delete_link(
 }
 
 /// Lists the current user's active (non-deleted) links, newest first.
+#[utoipa::path(
+    get,
+    path = "/api/links",
+    tags = ["links"],
+    responses(
+        (status = 200, description = "Active links, newest first", body = [LinkResponse]),
+        (status = 401, description = "Authentication required", body = ErrorBody),
+        (status = 429, description = "Rate limit exceeded", body = ErrorBody),
+        (status = 500, description = "Unexpected failure", body = ErrorBody),
+    )
+)]
 pub async fn list_links(
     State(state): State<AppState>,
     user: CurrentUser,
