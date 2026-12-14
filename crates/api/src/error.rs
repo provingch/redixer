@@ -541,6 +541,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn client_supplied_request_id_is_ignored() {
+        let app = Router::new()
+            .route("/ok", get(|| async { StatusCode::NO_CONTENT }))
+            .layer(middleware::from_fn(request_id::attach));
+        let supplied = "client-controlled-id";
+
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/ok")
+                    .header(request_id::HEADER, supplied)
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+
+        let actual = response.headers()[request_id::HEADER]
+            .to_str()
+            .expect("request id header");
+        assert_ne!(actual, supplied);
+        assert_eq!(actual.len(), 32);
+        assert!(actual.chars().all(|c| c.is_ascii_hexdigit()));
+    }
+
+    #[tokio::test]
     async fn successful_responses_are_not_rewritten() {
         let app = Router::new()
             .route(
