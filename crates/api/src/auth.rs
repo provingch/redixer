@@ -5,6 +5,8 @@
 //! PostgreSQL, and the browser holds the raw token in an `HttpOnly` cookie.
 //! Password hashes use Argon2id.
 
+use std::sync::LazyLock;
+
 use argon2::Argon2;
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
 use axum::extract::FromRequestParts;
@@ -155,6 +157,29 @@ pub fn verify_password(password_hash: &str, password: &str) -> bool {
     })
 }
 
+/// A hash built once with the same `Argon2::default()` parameters as real
+/// passwords. It only exists to keep failed logins as expensive as successful
+/// ones; its password is never accepted.
+static DUMMY_PASSWORD_HASH: LazyLock<String> = LazyLock::new(|| {
+    hash_password("redixer-dummy-password-not-accepted-for-any-account")
+        .expect("failed to build the dummy Argon2 hash")
+});
+
+/// Runs password verification on every login attempt.
+///
+/// Missing users and Google-only accounts have no stored hash, so they are
+/// verified against the dummy hash instead and the result is discarded. The
+/// metric makes that branch observable without timing measurements.
+pub fn verify_password_for_login(password_hash: Option<&str>, password: &str) -> bool {
+    let Some(password_hash) = password_hash else {
+        metrics::counter!("redixer_login_dummy_verifications_total").increment(1);
+        let _ = verify_password(&DUMMY_PASSWORD_HASH, password);
+        return false;
+    };
+
+    verify_password(password_hash, password)
+}
+
 /// Builds the session cookie. `Secure` is enabled for HTTPS deployments.
 pub fn session_cookie(token: String, ttl_seconds: u64, secure: bool) -> Cookie<'static> {
     let mut cookie = Cookie::new(SESSION_COOKIE, token);
@@ -185,4 +210,25 @@ pub fn clear_cookie(name: &'static str, secure: bool) -> Cookie<'static> {
     cookie.set_path("/");
     cookie.set_max_age(CookieDuration::ZERO);
     cookie
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_hash_uses_a_real_argon2_hash_but_never_accepts_it() {
+        let parsed = PasswordHash::new(&DUMMY_PASSWORD_HASH).expect("dummy hash is valid PHC");
+        assert_eq!(parsed.algorithm.as_str(), "argon2id");
+
+        let real = hash_password("a-real-password").expect("failed to hash");
+        let real_params = PasswordHash::new(&real).expect("real hash is valid");
+        assert_eq!(parsed.params.to_string(), real_params.params.to_string());
+
+        // The branch runs the same verifier but always rejects the attempt.
+        assert!(!verify_password_for_login(
+            None,
+            "redixer-dummy-password-not-accepted-for-any-account"
+        ));
+    }
 }

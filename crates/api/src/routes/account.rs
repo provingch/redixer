@@ -111,18 +111,18 @@ pub async fn login(
     jar: CookieJar,
     ApiJson(payload): ApiJson<CredentialsRequest>,
 ) -> Result<Response, ApiError> {
-    let user = repository::find_user_by_username(&state.pool, payload.username.trim())
-        .await?
-        .ok_or(ApiError::InvalidCredentials)?;
+    let candidate = repository::find_user_by_username(&state.pool, payload.username.trim()).await?;
 
-    let Some(password_hash) = user.password_hash.as_deref() else {
-        // Google-only accounts have no password to verify.
+    // Always run Argon2, including for unknown users and Google-only accounts.
+    let verified = auth::verify_password_for_login(
+        candidate
+            .as_ref()
+            .and_then(|user| user.password_hash.as_deref()),
+        &payload.password,
+    );
+    let Some(user) = candidate.filter(|_| verified) else {
         return Err(ApiError::InvalidCredentials);
     };
-
-    if !auth::verify_password(password_hash, &payload.password) {
-        return Err(ApiError::InvalidCredentials);
-    }
 
     let token =
         auth::create_session(&state.pool, user.id, state.config.session_ttl_seconds).await?;
