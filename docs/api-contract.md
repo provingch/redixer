@@ -61,7 +61,6 @@ Every 4xx or 5xx response under `/api/*` uses one shape:
 | Email already linked to another account | 409 | `email_linked` |
 | Unknown path or foreign resource | 404 | `not_found` |
 | Unsupported method on a known path | 405 | `method_not_allowed` |
-| Expired link | 410 | `link_expired` |
 | Write request sent by a page on another origin | 403 | `cross_origin_request` |
 | Rate limit exceeded | 429 | `rate_limited` |
 | Missing or invalid session | 401 | `unauthorized` |
@@ -122,6 +121,9 @@ Notes:
   The QR code encodes `short_url`, never `target_url`, so scans are counted.
   The backend does not add PNG or PDF handlers; the styled QR is rendered by the
   frontend.
+- The QR endpoint and the detail also work for expired and paused links, since
+  both can be undone. Only a deleted link is a 404. Until B2 the QR of an expired
+  link returned 410 `link_expired`; no `/api/*` route uses that code now.
 - `GET /api/links/{code}/stats` accepts `days` between 1 and 90 and defaults to
   7. An invalid value returns 400 `invalid_request`. `invalid_pagination` only
   applies to `limit` and `offset` in the listing.

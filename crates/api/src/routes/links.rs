@@ -119,7 +119,6 @@ pub async fn create_link(
         (status = 400, description = "Code contains a NUL character", body = ErrorBody),
         (status = 401, description = "Authentication required", body = ErrorBody),
         (status = 404, description = "Unknown or foreign link", body = ErrorBody),
-        (status = 410, description = "Link has expired", body = ErrorBody),
         (status = 500, description = "Unexpected failure", body = ErrorBody),
     )
 )]
