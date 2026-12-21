@@ -26,6 +26,7 @@ production**, nor with its data, its reverse proxy or its load.
 | Roll back: previous image on the newer schema | Rehearsed, including login, create, list, statistics, redirect and delete |
 | Roll back: clear the redirect cache | Rehearsed |
 | Deploy again after a rollback | Rehearsed |
+| Roll back from the scan limit release to the editable links one, and forward | Rehearsed the same day with release images: scans made in between counted towards the limit |
 | Restore the backup | Rehearsed on the same server |
 | Restore the backup on a new server | **Not rehearsed** |
 
