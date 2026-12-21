@@ -35,3 +35,5 @@ Redis round trip is still part of the result. Redirects are never rate limited.
 `redixer-benchmarks.js`, `redixer-click-publish.js` and `redixer-rate-limit.js`
 do not load in k6: they start with text outside a comment. They also lack
 authentication, which was added later.
+
+Results: [2026-12-21 baseline](../results/2026-12-21-baseline/README.md).
