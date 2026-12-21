@@ -273,6 +273,9 @@ docker compose -f docker-compose.prod.yml up -d --build
 The API binds to `127.0.0.1:8080`, so put nginx or Caddy in front for public
 traffic and TLS. PostgreSQL and Redis stay on the internal Compose network.
 
+To update, back up or roll back a deployment, follow the
+[deployment runbook](docs/deployment.md).
+
 ### Configuration
 
 #### Core

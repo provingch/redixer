@@ -3,6 +3,7 @@
 pub mod config;
 pub mod error;
 pub mod events;
+pub mod migrations;
 pub mod models;
 pub mod short_code;
 pub mod validation;

@@ -2312,7 +2312,9 @@ dependencies = [
  "figment",
  "serde",
  "serde_json",
+ "sqlx",
  "thiserror",
+ "tracing",
  "url",
 ]
 

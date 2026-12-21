@@ -1,0 +1,88 @@
+# Deployment runbook
+
+Commands run from the directory that holds `docker-compose.prod.yml` and `.env`.
+See the README for the first installation.
+
+```bash
+alias dc='docker compose -f docker-compose.prod.yml'
+```
+
+## Rules for migrations
+
+- One migration per pull request, and only additive ones: new tables, or new
+  columns that are nullable or have a default. The previous release must keep
+  working, including its inserts, on the new schema.
+- Never edit a migration that was already deployed. Both binaries refuse to
+  start when a checksum changes.
+- Removing or renaming something takes two releases: first stop using it, then
+  drop it once no rollback target needs it.
+
+## Deploy
+
+1. **Read the release notes** for checks to run first. New reserved aliases need
+   the query in [decision D6](decisions.md#d6--reserved-aliases).
+2. **Keep the current image**, because the build overwrites `redixer:latest`:
+
+   ```bash
+   docker tag redixer:latest redixer:previous
+   ```
+
+3. **Back up the database** and check that the file is readable:
+
+   ```bash
+   dc exec -T postgres pg_dump -U redixer -Fc redixer > redixer-before.dump
+   dc exec -T postgres pg_restore --list < redixer-before.dump | head
+   ```
+
+4. **Update the code and start it.** The API and the worker always run the same
+   image. Whichever starts first applies the pending migrations; the other waits.
+
+   ```bash
+   git pull --ff-only
+   dc up -d --build
+   ```
+
+5. **Check it:**
+
+   ```bash
+   dc ps
+   curl -fsS http://127.0.0.1:8080/health
+   dc logs --since 5m api worker | grep -E 'WARN|ERROR'
+   ```
+
+## Roll back
+
+Start the previous image again. The database is not reverted:
+
+```bash
+docker tag redixer:previous redixer:latest
+dc up -d --no-build
+```
+
+If the failed release had applied migrations, the older binaries log this
+warning on every start and continue:
+
+```text
+database was migrated by a newer release; continuing with an older binary
+```
+
+They still refuse to start if a known migration was modified or failed halfway,
+or if the unknown migration is older than their newest one. Those cases are not
+explained by a rollback and need a person to look at them.
+
+**This works only if the image you return to includes the tolerant migrator.**
+Older images stop with `migration … was previously applied but is missing`.
+Deploy the release that introduced it before any release with a new migration.
+
+## Restore the backup
+
+Only for damaged data: everything written after the backup is lost.
+
+```bash
+dc stop api worker
+dc exec -T postgres pg_restore -U redixer -d redixer --clean --if-exists --single-transaction < redixer-before.dump
+dc start api worker
+```
+
+Redis may still hold redirects that changed after the backup, for up to
+`REDIXER_CACHE_TTL_SECONDS` (one hour by default).

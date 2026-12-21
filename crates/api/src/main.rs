@@ -2,8 +2,8 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use anyhow::Context;
-use redixer_api::{MIGRATOR, build_router, connect_redis, metrics};
-use redixer_core::Config;
+use redixer_api::{build_router, connect_redis, metrics};
+use redixer_core::{Config, migrations};
 use sqlx::postgres::PgPoolOptions;
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
@@ -26,8 +26,7 @@ async fn main() -> anyhow::Result<()> {
         .await
         .context("failed to connect to postgres")?;
 
-    MIGRATOR
-        .run(&pool)
+    migrations::migrate(&pool)
         .await
         .context("failed to run database migrations")?;
 
