@@ -51,7 +51,7 @@ run() {
 INSERT INTO links (code, target_url, owner_id)
 SELECT 'bench-' || n, 'https://example.com/landing/' || n,
        (SELECT id FROM users WHERE username = 'legacy')
-FROM generate_series(1, 600000) n;
+FROM generate_series(1, 800000) n;
 VACUUM ANALYZE links;
 CHECKPOINT;
 SQL
@@ -71,7 +71,11 @@ SQL
 
   docker run --rm --name "$PROJECT-k6" --network "${PROJECT}_default" \
     -v "$PWD/benchmarks/k6:/scripts:ro" ${STEADY_RATE:+-e STEADY_RATE=$STEADY_RATE} \
-    "$K6_IMAGE" run --quiet --no-usage-report "/scripts/redixer-$scenario.js" >"$OUT/.k6" 2>"$OUT/.err"
+    "$K6_IMAGE" run --quiet --no-usage-report "/scripts/redixer-$scenario.js" >"$OUT/.k6" 2>"$OUT/.err" || {
+    echo "k6 failed in $scenario, round $round:" >&2
+    cat "$OUT/.err" >&2
+    exit 1
+  }
   wait "$sampler"
 
   local counters
