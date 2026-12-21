@@ -132,9 +132,25 @@ Filters:
 
 An invalid filter returns 400 `invalid_request`.
 
-The listing uses runtime `sqlx::query` calls, so `.sqlx/` does not change. A
-partial index on active links is added only if `EXPLAIN` over realistic data
-justifies it; otherwise `links_owner_created_idx` stays as is.
+The listing uses runtime `sqlx::query` calls, so `.sqlx/` does not change.
+
+The page is cut before joining `link_stats`, and the join states its collation:
+`links.code` is `COLLATE "C"` and `link_stats.code` is not, so without it
+PostgreSQL cannot use the primary key and scans every counter.
+
+No index was added. `EXPLAIN ANALYZE` on PostgreSQL 17 with 200,000 links and
+140,000 counters, typical of five runs with a warm cache:
+
+| Query | `links_owner_created_idx` | Partial index |
+| --- | --- | --- |
+| 80 links, join without the collation | 10.8 ms | 10.4 ms |
+| 80 links, first page | 0.4 ms | 0.3 ms |
+| 10,000 links, first page | 0.3 ms | 0.3 ms |
+| 10,000 links, `offset` 5000 | 4.0 ms | 3.4 ms |
+| 10,000 links, search | 4.2 ms | 3.6 ms |
+
+A partial index on active links saves well under a millisecond, which does not
+justify a migration.
 
 ## D5 — Capabilities are honest
 
@@ -147,12 +163,11 @@ are defined; it cannot know whether the redirect URI is registered in Google
 Cloud, so `redirect_uri_mismatch` can still happen when the flag is `true`.
 
 B1 ships `password_login`, `link_create`, `alias`, `expiry_date`,
-`soft_delete` and `stats_daily` as `true`. `list_query` becomes `true` in B1b.
+`soft_delete`, `stats_daily` and, since B1b, `list_query` as `true`.
 Everything else (dynamic QR, names, statuses, scan limits, rich analytics,
 public stats, tags, CSV import, smart routing, abuse reporting) stays `false`.
 `limits` reports the constraints the handlers actually enforce: URL length,
-alias length and the stats window. Listing limits join the object in B1b,
-together with the endpoint that enforces them.
+alias length, the stats window and, since B1b, the page size and search length.
 
 ## D6 — Reserved aliases
 
