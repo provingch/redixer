@@ -113,8 +113,8 @@ Notes:
   The backend does not add PNG or PDF handlers; the styled QR is rendered by the
   frontend.
 - `GET /api/links/{code}/stats` accepts `days` between 1 and 90 and defaults to
-  7. Values outside the range return 400; the stable code `invalid_pagination`
-  is reserved for B1b even though B1a currently returns `invalid_request`.
+  7. An invalid value returns 400 `invalid_request`. `invalid_pagination` only
+  applies to `limit` and `offset` in the listing.
 - `GET /health` reports database and Redis status. Redis degradation never makes
   the service unhealthy because redirects fall back to PostgreSQL.
 - `GET /{code}` keeps the pre-B1 body `{ "error": "<message>" }` for 404 and
@@ -134,8 +134,19 @@ first. B1b changes the shape to:
 
 `limit` defaults to 20 and is capped at 100; `offset` defaults to 0. Values
 outside their bounds return 400 `invalid_pagination`; they are never silently
-clamped. Optional filters are `q` (search) and `status`. Results are ordered
-newest first with `id` as a stable tiebreaker.
+clamped. A value that is not an integer returns 400 `invalid_request`. Results
+are ordered newest first with `id` as a stable tiebreaker.
+
+Optional filters, also from B1b:
+
+- `q` searches the code and the target URL, ignoring case. It accepts up to 200
+  characters; `\`, `%` and `_` match literally, and an empty value means no
+  filter.
+- `status` is `active` or `expired`. `expired` is derived from `expires_at`; it
+  is not a stored state. In B2, `active` will mean "active state and not
+  expired".
+
+An invalid filter returns 400 `invalid_request`.
 
 ## Capabilities
 
@@ -198,8 +209,11 @@ this object as a contract and should hide actions whose flag is `false`.
 | `public_stats` | Public shareable statistics page. | Planned, B3 |
 | `tags` | Links can be grouped with tags. | Planned, B4 |
 | `csv_import` | Bulk link import from CSV. | Planned, B4 |
-| `smart_routing` | Rules that choose the redirect target. | Planned, B4 |
-| `abuse_reporting` | Users can report a link as abusive. | Planned, B5 |
+| `smart_routing` | Rules that choose the redirect target. | Planned, B5 |
+| `abuse_reporting` | Users can report a link as abusive. | Planned, B6 |
+
+Campaigns are also planned for B4. They have no flag until their behaviour is
+defined.
 
 `google_login` only checks that the client id, client secret and redirect URL
 environment variables are non-empty. It cannot know whether the redirect URI is

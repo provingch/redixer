@@ -10,10 +10,11 @@ cache, analytics worker, accounts, metrics) and is deployed. B1 therefore does
 not rebuild anything: it adds the API contract, capability flags, a structured
 error envelope, the `/api/me` alias and pagination to the existing handlers.
 
-B1 does not touch the redirect path or the cache format. The additive columns
-for dynamic QR codes (`name`, `status`, `max_scans`, `updated_at`) are applied
-in B1 but stay inert and are reported as unsupported by `/api/capabilities`
-until phase B2 implements and tests them.
+B1 does not touch the redirect path, the cache format or the database schema.
+The additive columns for dynamic QR codes (`name`, `status`, `max_scans`,
+`updated_at`) were first planned as inert columns in B1. They move to B2 and
+ship with the behaviour that uses them, so no migration lands before it is
+needed. `/api/capabilities` reports those features as unsupported until then.
 
 PNG and PDF rendering are not part of the backend. The frontend draws styled
 QR codes in the browser; the backend only serves SVG.
@@ -116,10 +117,24 @@ embedded HTML frontend is updated in the same commit.
 ```
 
 Defaults: `limit` 20, maximum 100, `offset` 0. Out-of-range values return 400
-`invalid_pagination`; values are never silently clamped. Filters are `q`
-(search) and `status`. Results are ordered newest first with `id` as a stable
-tiebreaker. Pagination is implemented in B1b because it needs a migration and a
-new query.
+`invalid_pagination`; values are never silently clamped. Results are ordered
+newest first with `id` as a stable tiebreaker. Pagination is implemented in B1b
+with a new query and no schema migration.
+
+Filters:
+
+- `q` matches the code or the target URL, case-insensitively, up to 200
+  characters. An empty `q` means no filter. `\`, `%` and `_` are escaped and the
+  query uses an explicit `ESCAPE`, so they match literally.
+- `status` accepts `active` and `expired`. `expired` is derived from
+  `expires_at` and never stored. In B2, `active` will mean "active state and
+  not expired".
+
+An invalid filter returns 400 `invalid_request`.
+
+The listing uses runtime `sqlx::query` calls, so `.sqlx/` does not change. A
+partial index on active links is added only if `EXPLAIN` over realistic data
+justifies it; otherwise `links_owner_created_idx` stays as is.
 
 ## D5 — Capabilities are honest
 
@@ -162,3 +177,21 @@ CI compiles with `SQLX_OFFLINE=true` and reads `.sqlx/`. Whenever a `query!`
 macro changes, the cache is regenerated with `cargo sqlx prepare --workspace`
 against a migrated database and committed. Runtime `sqlx::query` calls do not
 need the cache.
+
+## D8 — Phase numbering
+
+| Phase | Scope |
+| --- | --- |
+| B1 | API contract and listing |
+| B2 | Dynamic QR codes |
+| B3 | Rich analytics and public stats |
+| B4 | Tags, campaigns and CSV import |
+| B5 | Smart routing |
+| B6 | Abuse reporting and polish |
+
+The contract previously placed smart routing in B4 and abuse reporting in B5.
+Campaigns belong to B4 but have no capability flag yet: a flag is defined when
+the behaviour is designed.
+
+These phases are separate from the numbered phases (1–6) of the original
+backend in `docs/architecture.md` and the README.

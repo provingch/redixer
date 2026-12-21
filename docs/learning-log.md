@@ -292,8 +292,8 @@ generated OpenAPI document.
   avoids exposing an interactive console in production.
 - **`google_login` is only environment-aware:** the flag cannot verify that the
   redirect URI is registered in Google Cloud; that operator step remains manual.
-- **No SQL changes:** B1a reuses existing queries. Pagination, new columns and
-  their `.sqlx/` entries wait for B1b after the database is confirmed.
+- **No SQL changes:** B1a reuses existing queries. Pagination waits for B1b and
+  new columns for B2 (see D1 and D4 in `docs/decisions.md`).
 
 ### What I would revisit
 
