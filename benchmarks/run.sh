@@ -25,7 +25,8 @@ compose() {
 cleanup() { compose down -v --remove-orphans >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 
-docker image inspect redixer:bench >/dev/null # build it first; see README
+export BENCH_IMAGE=${BENCH_IMAGE:-redixer:bench}
+docker image inspect "$BENCH_IMAGE" >/dev/null # build it first; see README
 
 # Percentage of all CPUs in use during three seconds.
 host_busy() {
@@ -97,6 +98,6 @@ PY
 }
 
 # Interleaved, so heat or background noise does not hit a single scenario.
-for round in $(seq 1 "$ROUNDS"); do
+for round in $(seq "${FIRST_ROUND:-1}" $((${FIRST_ROUND:-1} + ROUNDS - 1))); do
   for scenario in "${SCENARIOS[@]}"; do run "$scenario" "$round"; done
 done

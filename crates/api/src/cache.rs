@@ -1,15 +1,42 @@
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use redis::AsyncCommands;
 use redis::aio::ConnectionManager;
+use redis::{AsyncCommands, Script};
+use redixer_core::{Link, LinkStatus};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-const KEY_PREFIX: &str = "redixer:link:";
+/// The prefix changes with the format of the value, so releases never read
+/// each other's entries. Old ones expire on their own.
+const KEY_PREFIX: &str = "redixer:link:v2:";
+/// Shortest life of an entry. A link about to expire must not leave the cache
+/// before a slower reader has finished writing an older version of it.
+const MIN_TTL: Duration = Duration::from_secs(60);
 /// Deleted codes are never reused, so a short tombstone is enough to close the
 /// race between a cache fill and a delete.
 const TOMBSTONE_TTL: Duration = Duration::from_secs(300);
+
+/// Writes a link unless the cache already knows the same version, a newer one,
+/// or that the link was deleted. Reading and writing in one script means a slow
+/// reader cannot bring back a destination that was just edited.
+static STORE: LazyLock<Script> = LazyLock::new(|| {
+    Script::new(
+        r#"
+local current = redis.call('GET', KEYS[1])
+if current then
+    local ok, entry = pcall(cjson.decode, current)
+    if ok and type(entry) == 'table' and (entry.state == 'deleted'
+            or (tonumber(entry.version) or 0) >= tonumber(ARGV[2])) then
+        return 0
+    end
+end
+redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[3])
+return 1
+"#,
+    )
+});
 
 #[derive(Debug, Error)]
 pub enum CacheError {
@@ -22,11 +49,28 @@ pub enum CacheError {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum CachedEntry {
-    Link {
-        target_url: String,
-        expires_at: Option<DateTime<Utc>>,
-    },
+    Link(CachedLink),
     Deleted,
+}
+
+/// Everything the redirect needs to know about a link.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CachedLink {
+    pub version: i64,
+    pub target_url: String,
+    pub status: LinkStatus,
+    pub expires_at: Option<DateTime<Utc>>,
+}
+
+impl From<&Link> for CachedLink {
+    fn from(link: &Link) -> Self {
+        Self {
+            version: link.version,
+            target_url: link.target_url.clone(),
+            status: link.status,
+            expires_at: link.expires_at,
+        }
+    }
 }
 
 /// Cache-aside storage for redirect targets.
@@ -62,31 +106,18 @@ impl LinkCache {
             .transpose()
     }
 
-    /// Stores a link with `SET NX`, so a tombstone written by a concurrent
-    /// delete cannot be overwritten by an older database read.
-    pub async fn set(
-        &self,
-        code: &str,
-        target_url: &str,
-        expires_at: Option<DateTime<Utc>>,
-    ) -> Result<(), CacheError> {
-        let Some(ttl) = self.ttl_for(expires_at) else {
-            return Ok(());
-        };
-        let entry = CachedEntry::Link {
-            target_url: target_url.to_owned(),
-            expires_at,
-        };
-        let value = serde_json::to_string(&entry)?;
+    /// Stores a link, both after a cache miss and after an edit. See [`STORE`]
+    /// for the entries it refuses to replace.
+    pub async fn store(&self, code: &str, link: &CachedLink) -> Result<(), CacheError> {
+        let value = serde_json::to_string(&CachedEntry::Link(link.clone()))?;
 
         let mut connection = self.connection.clone();
-        redis::cmd("SET")
-            .arg(Self::key(code))
+        STORE
+            .key(Self::key(code))
             .arg(value)
-            .arg("EX")
-            .arg(ttl.as_secs().max(1))
-            .arg("NX")
-            .query_async::<()>(&mut connection)
+            .arg(link.version)
+            .arg(self.ttl_for(link.expires_at).as_secs().max(1))
+            .invoke_async::<()>(&mut connection)
             .await?;
 
         Ok(())
@@ -113,38 +144,49 @@ impl LinkCache {
         format!("{KEY_PREFIX}{code}")
     }
 
-    fn ttl_for(&self, expires_at: Option<DateTime<Utc>>) -> Option<Duration> {
+    /// Entries carry their expiry date and the redirect checks it, so an entry
+    /// may outlive its link. The cap only avoids keeping it for nothing.
+    fn ttl_for(&self, expires_at: Option<DateTime<Utc>>) -> Duration {
         let Some(expires_at) = expires_at else {
-            return Some(self.ttl);
+            return self.ttl;
         };
-
-        let remaining = expires_at.signed_duration_since(Utc::now()).num_seconds();
-        if remaining <= 0 {
-            return None;
-        }
-
-        Some(self.ttl.min(Duration::from_secs(remaining as u64)))
+        let remaining = (expires_at - Utc::now()).to_std().unwrap_or_default();
+        self.ttl.min(remaining.max(MIN_TTL))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::CachedEntry;
+    use super::{CachedEntry, CachedLink};
     use chrono::{TimeZone, Utc};
+    use redixer_core::LinkStatus;
 
+    /// The script reads `state` and `version` from this JSON.
     #[test]
-    fn serializes_and_deserializes_cached_entries() {
-        let entry = CachedEntry::Link {
+    fn cached_entries_have_a_stable_format() {
+        let entry = CachedEntry::Link(CachedLink {
+            version: 7,
             target_url: "https://example.com".to_owned(),
+            status: LinkStatus::Paused,
             expires_at: Some(Utc.with_ymd_and_hms(2030, 1, 1, 0, 0, 0).unwrap()),
-        };
+        });
 
-        let json = serde_json::to_string(&entry).expect("serialize");
-        let decoded: CachedEntry = serde_json::from_str(&json).expect("deserialize");
-
-        assert!(matches!(
-            decoded,
-            CachedEntry::Link { target_url, .. } if target_url == "https://example.com"
-        ));
+        let json = serde_json::to_value(&entry).expect("serialize");
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "state": "link",
+                "version": 7,
+                "target_url": "https://example.com",
+                "status": "paused",
+                "expires_at": "2030-01-01T00:00:00Z",
+            })
+        );
+        let decoded: CachedEntry = serde_json::from_value(json).expect("deserialize");
+        assert!(matches!(decoded, CachedEntry::Link(link) if link.version == 7));
+        assert_eq!(
+            serde_json::to_value(CachedEntry::Deleted).unwrap(),
+            serde_json::json!({ "state": "deleted" })
+        );
     }
 }

@@ -1,0 +1,33 @@
+{
+  "scenario": "hot-cache",
+  "steady": {
+    "requests": 30000,
+    "rps": 1500,
+    "p50_ms": 0.347,
+    "p95_ms": 0.736,
+    "p99_ms": 1.436,
+    "max_ms": 5.064,
+    "error_rate": 0,
+    "dropped_iterations": 0
+  },
+  "max": {
+    "requests": 390284,
+    "rps": 19514.2,
+    "p50_ms": 2.268,
+    "p95_ms": 4.443,
+    "p99_ms": 6.376,
+    "max_ms": 23.098,
+    "error_rate": 0,
+    "dropped_iterations": 0
+  },
+  "round": 2,
+  "host_cpu_busy_before_pct": 3.2,
+  "cpu_sample": {
+    "steady": "redixer-bench-api-1=20.24% redixer-bench-k6=35.33% redixer-bench-postgres-1=39.19% redixer-bench-redis-1=17.41% redixer-bench-worker-1=28.27%",
+    "max": "redixer-bench-api-1=118.79% redixer-bench-k6=176.45% redixer-bench-postgres-1=58.35% redixer-bench-redis-1=35.45% redixer-bench-worker-1=6.76%"
+  },
+  "service_counters": {
+    "redixer_redirect_cache_hits_total": 518599,
+    "redixer_redirect_cache_misses_total": 1000
+  }
+}

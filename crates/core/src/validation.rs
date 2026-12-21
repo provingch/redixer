@@ -7,6 +7,8 @@ use crate::error::ValidationError;
 use crate::short_code::{is_reserved_alias, is_valid_alias};
 
 pub const MAX_URL_LENGTH: usize = 2048;
+/// Counted in characters, like the database constraint.
+pub const MAX_NAME_LENGTH: usize = 100;
 
 /// Parses and validates a user-provided destination URL.
 ///
@@ -50,6 +52,17 @@ pub fn validate_alias(alias: &str) -> Result<(), ValidationError> {
         return Err(ValidationError::ReservedAlias(alias.to_owned()));
     }
     Ok(())
+}
+
+/// Returns the name without surrounding whitespace. Control characters include
+/// line breaks and NUL, which PostgreSQL cannot store.
+pub fn validate_name(name: &str) -> Result<&str, ValidationError> {
+    let name = name.trim();
+    if !(1..=MAX_NAME_LENGTH).contains(&name.chars().count()) || name.chars().any(char::is_control)
+    {
+        return Err(ValidationError::InvalidName);
+    }
+    Ok(name)
 }
 
 pub fn validate_expiration(expires_at: DateTime<Utc>) -> Result<(), ValidationError> {
@@ -230,6 +243,15 @@ mod tests {
             validate_alias("health").unwrap_err(),
             ValidationError::ReservedAlias("health".to_owned())
         );
+    }
+
+    #[test]
+    fn validates_names() {
+        assert_eq!(validate_name("  Menú de verano ☀ "), Ok("Menú de verano ☀"));
+        assert!(validate_name(&"ñ".repeat(100)).is_ok());
+        for name in ["", "   ", "a\0b", "a\nb", &"ñ".repeat(101)] {
+            assert_eq!(validate_name(name), Err(ValidationError::InvalidName));
+        }
     }
 
     #[test]

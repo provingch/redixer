@@ -116,7 +116,7 @@ body{background:radial-gradient(900px 360px at 88% -140px,rgba(255,107,61,.15),t
 .hero h1{font-weight:800}
 .make h2{font-size:22px;font-weight:800;letter-spacing:-.025em}
 .tile{flex:none;width:40px;height:40px;border-radius:12px;display:grid;place-items:center;background:var(--g);color:#1A0B05}
-.tile.s-expired{background:var(--sf2);color:var(--mu)}
+.tile.s-expired,.s-paused{background:var(--sf2);color:var(--mu)}
 .chip{border:1px solid var(--ln);background:var(--sf2);border-radius:99px;padding:1px 10px;font-size:12px;font-weight:600;color:var(--mu)}.chip:hover{color:var(--tx)}
 .lk{font-size:15.5px}
 #qr svg{width:100%;height:100%;display:block}
@@ -229,7 +229,7 @@ main{max-width:1040px}
     <div class="tools">
       <h2>Mis enlaces</h2><button class="btn sm" id="csv">Exportar cargados (CSV)</button>
       <input id="q" type="search" placeholder="Buscar en los enlaces cargados" aria-label="Buscar en los enlaces cargados">
-      <div class="seg" id="sg"><button data-f="all" aria-pressed="true">Todos</button><button data-f="active" aria-pressed="false">Activos</button><button data-f="expired" aria-pressed="false">Expirados</button></div>
+      <div class="seg" id="sg"><button data-f="all" aria-pressed="true">Todos</button><button data-f="active" aria-pressed="false">Activos</button><button data-f="paused" aria-pressed="false">Pausados</button><button data-f="expired" aria-pressed="false">Expirados</button></div>
     </div>
     <p class="meta" id="lc" role="status"></p>
     <div id="ls"></div>
@@ -243,7 +243,7 @@ main{max-width:1040px}
 const HOST="redixer.zapto.org",$=s=>document.querySelector(s),DAY=864e5;
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const ic=n=>`<svg class="ic"><use href="#i-${n}"/></svg>`;
-const SL={active:"Activo",expired:"Expirado"};
+const SL={active:"Activo",expired:"Expirado",paused:"Pausado"};
 const REF=["Directo","WhatsApp","Instagram","Google"],DEV=["Móvil","Escritorio","Tablet"];
 let links=[],linkTotal=0,filter="all",open=null,tt,currentUser=null;
 
@@ -311,6 +311,7 @@ function toLink(l){
   return{
     code:l.code,
     url:l.target_url,
+    paused:l.status=="paused",
     created:Date.parse(l.created_at),
     exp:l.expires_at?Date.parse(l.expires_at):null,
     tag:"",max:0,fb:"",
@@ -320,7 +321,7 @@ function toLink(l){
   };
 }
 const total=l=>l.total_clicks||0;
-const status=l=>l.exp&&l.exp<Date.now()?"expired":"active";
+const status=l=>l.exp&&l.exp<Date.now()?"expired":l.paused?"paused":"active";
 function ago(t){if(!t)return"Sin clicks";const m=(Date.now()-t)/6e4;return m<2?"hace un momento":m<60?`hace ${m|0} min`:m<1440?`hace ${m/60|0} h`:`hace ${m/1440|0} d`}
 function left(t){const d=(t-Date.now())/DAY;return d<0?"Venció":d<1?"Vence hoy":`Vence en ${Math.ceil(d)} d`}
 function toast(m){const t=$("#toast");t.textContent=m;t.hidden=false;clearTimeout(tt);tt=setTimeout(()=>t.hidden=true,2000)}

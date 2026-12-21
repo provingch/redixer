@@ -94,3 +94,36 @@ async fn qr_encodes_the_short_url_of_a_generated_code() {
         Some("https://example.com/destination")
     );
 }
+
+/// Both states can be undone, so the owner keeps access to the printed code.
+#[tokio::test]
+async fn expired_and_paused_links_keep_their_qr_until_deleted() {
+    let app = TestApp::spawn().await;
+    for (code, status, expires_in) in [
+        ("qr-expired", "active", Some("-1 minute")),
+        ("qr-paused", "paused", None),
+    ] {
+        sqlx::query(
+            "INSERT INTO links (code, target_url, status, expires_at, owner_id) \
+             VALUES ($1, 'https://example.com/', $2, now() + $3::interval, $4)",
+        )
+        .bind(code)
+        .bind(status)
+        .bind(expires_in)
+        .bind(app.user_id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+
+        let path = format!("/api/links/{code}/qr");
+        let qr = app.get(&path).await;
+        assert_eq!(qr.status, StatusCode::OK, "{code}");
+        assert_eq!(
+            decode_qr(&qr.text()),
+            format!("http://localhost:8080/{code}")
+        );
+
+        app.delete(&format!("/api/links/{code}")).await;
+        assert_eq!(app.get(&path).await.status, StatusCode::NOT_FOUND);
+    }
+}

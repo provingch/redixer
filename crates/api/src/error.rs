@@ -31,8 +31,6 @@ pub enum ApiError {
     UsernameTaken,
     #[error("email is already linked to another account")]
     EmailLinked,
-    #[error("link has expired")]
-    Gone,
     #[error("rate limit exceeded")]
     RateLimited { retry_after_seconds: u64 },
     #[error("cross-origin request rejected")]
@@ -60,7 +58,6 @@ impl ApiError {
             | Self::InvalidPagination(_) => StatusCode::BAD_REQUEST,
             Self::NotFound | Self::RouteNotFound => StatusCode::NOT_FOUND,
             Self::AliasTaken | Self::UsernameTaken | Self::EmailLinked => StatusCode::CONFLICT,
-            Self::Gone => StatusCode::GONE,
             Self::CrossOrigin => StatusCode::FORBIDDEN,
             Self::RateLimited { .. } => StatusCode::TOO_MANY_REQUESTS,
             Self::Unauthorized | Self::InvalidCredentials => StatusCode::UNAUTHORIZED,
@@ -82,6 +79,7 @@ impl ApiError {
                 ValidationError::InvalidAliasLength => "invalid_alias_length",
                 ValidationError::InvalidAliasCharacters => "invalid_alias_characters",
                 ValidationError::ReservedAlias(_) => "reserved_alias",
+                ValidationError::InvalidName => "invalid_name",
                 ValidationError::ExpirationInPast => "expiration_in_past",
             },
             Self::BadRequest(_) | Self::InvalidRequest(_) => "invalid_request",
@@ -90,7 +88,6 @@ impl ApiError {
             Self::AliasTaken => "alias_taken",
             Self::UsernameTaken => "username_taken",
             Self::EmailLinked => "email_linked",
-            Self::Gone => "link_expired",
             Self::CrossOrigin => "cross_origin_request",
             Self::RateLimited { .. } => "rate_limited",
             Self::Unauthorized => "unauthorized",
@@ -111,7 +108,6 @@ impl ApiError {
             Self::AliasTaken => "alias is already in use".to_owned(),
             Self::UsernameTaken => "username is already taken".to_owned(),
             Self::EmailLinked => "email is already linked to another account".to_owned(),
-            Self::Gone => "link has expired".to_owned(),
             Self::CrossOrigin => "cross-origin request rejected".to_owned(),
             Self::RateLimited { .. } => "rate limit exceeded".to_owned(),
             Self::Unauthorized => "authentication required".to_owned(),

@@ -1,9 +1,10 @@
 use chrono::{DateTime, NaiveDate, Utc};
-use redixer_core::Link;
 use redixer_core::short_code::{encode_base62, is_reserved_alias};
+use redixer_core::{Link, LinkStatus};
 use sqlx::PgPool;
 use sqlx::Row;
 
+use crate::cache::CachedLink;
 use crate::error::ApiError;
 use crate::listing::{Listing, StatusFilter};
 
@@ -14,20 +15,23 @@ pub async fn create_link(
     owner_id: i64,
     target_url: &str,
     alias: Option<&str>,
+    name: Option<&str>,
     expires_at: Option<DateTime<Utc>>,
 ) -> Result<Link, ApiError> {
     if let Some(alias) = alias {
         let row = sqlx::query(
             r#"
-            INSERT INTO links (code, target_url, expires_at, owner_id)
-            VALUES ($1, $2, $3, $4)
-            RETURNING id, code, target_url, created_at, expires_at, deleted_at
+            INSERT INTO links (code, target_url, expires_at, owner_id, name)
+            VALUES ($1, $2, $3, $4, $5)
+            RETURNING id, code, target_url, created_at, expires_at, deleted_at,
+                      name, status, updated_at, version
             "#,
         )
         .bind(alias)
         .bind(target_url)
         .bind(expires_at)
         .bind(owner_id)
+        .bind(name)
         .fetch_one(pool)
         .await
         .map_err(map_insert_error)?;
@@ -35,13 +39,14 @@ pub async fn create_link(
         return Ok(link_from_row(&row));
     }
 
-    create_with_generated_code(pool, owner_id, target_url, expires_at).await
+    create_with_generated_code(pool, owner_id, target_url, name, expires_at).await
 }
 
 async fn create_with_generated_code(
     pool: &PgPool,
     owner_id: i64,
     target_url: &str,
+    name: Option<&str>,
     expires_at: Option<DateTime<Utc>>,
 ) -> Result<Link, ApiError> {
     for _ in 0..GENERATED_CODE_ATTEMPTS {
@@ -58,9 +63,10 @@ async fn create_with_generated_code(
 
         let result = sqlx::query(
             r#"
-            INSERT INTO links (id, code, target_url, expires_at, owner_id)
-            VALUES ($1, $2, $3, $4, $5)
-            RETURNING id, code, target_url, created_at, expires_at, deleted_at
+            INSERT INTO links (id, code, target_url, expires_at, owner_id, name)
+            VALUES ($1, $2, $3, $4, $5, $6)
+            RETURNING id, code, target_url, created_at, expires_at, deleted_at,
+                      name, status, updated_at, version
             "#,
         )
         .bind(id)
@@ -68,6 +74,7 @@ async fn create_with_generated_code(
         .bind(target_url)
         .bind(expires_at)
         .bind(owner_id)
+        .bind(name)
         .fetch_one(pool)
         .await;
 
@@ -91,6 +98,10 @@ fn link_from_row(row: &sqlx::postgres::PgRow) -> Link {
         created_at: row.get("created_at"),
         expires_at: row.get("expires_at"),
         deleted_at: row.get("deleted_at"),
+        name: row.get("name"),
+        status: LinkStatus::from_stored(row.get("status")),
+        updated_at: row.get("updated_at"),
+        version: row.get("version"),
     }
 }
 
@@ -101,7 +112,8 @@ pub async fn find_link(
 ) -> Result<Option<Link>, sqlx::Error> {
     let row = sqlx::query(
         r#"
-        SELECT id, code, target_url, created_at, expires_at, deleted_at
+        SELECT id, code, target_url, created_at, expires_at, deleted_at,
+               name, status, updated_at, version
         FROM links
         WHERE code = $1 AND owner_id = $2 AND deleted_at IS NULL
         "#,
@@ -114,27 +126,70 @@ pub async fn find_link(
     Ok(row.as_ref().map(link_from_row))
 }
 
-#[derive(Debug)]
-pub struct RedirectTarget {
-    pub target_url: String,
-    pub expires_at: Option<DateTime<Utc>>,
-}
-
-pub async fn find_redirect(
-    pool: &PgPool,
-    code: &str,
-) -> Result<Option<RedirectTarget>, sqlx::Error> {
-    sqlx::query_as!(
-        RedirectTarget,
+pub async fn find_redirect(pool: &PgPool, code: &str) -> Result<Option<CachedLink>, sqlx::Error> {
+    let row = sqlx::query(
         r#"
-        SELECT target_url, expires_at
+        SELECT version, target_url, status, expires_at
         FROM links
         WHERE code = $1 AND deleted_at IS NULL
         "#,
-        code,
     )
+    .bind(code)
     .fetch_optional(pool)
-    .await
+    .await?;
+
+    Ok(row.map(|row| CachedLink {
+        version: row.get("version"),
+        target_url: row.get("target_url"),
+        status: LinkStatus::from_stored(row.get("status")),
+        expires_at: row.get("expires_at"),
+    }))
+}
+
+/// Validated changes. `None` keeps the current value; the inner option of a
+/// field that can be cleared is its new value.
+#[derive(Debug, Default)]
+pub struct LinkChanges {
+    pub target_url: Option<String>,
+    pub name: Option<Option<String>>,
+    pub status: Option<LinkStatus>,
+    pub expires_at: Option<Option<DateTime<Utc>>>,
+}
+
+/// Applies the changes in one statement, so concurrent edits of different
+/// fields are all kept. Returns `None` if the account has no such link.
+pub async fn update_link(
+    pool: &PgPool,
+    owner_id: i64,
+    code: &str,
+    changes: &LinkChanges,
+) -> Result<Option<Link>, sqlx::Error> {
+    let row = sqlx::query(
+        r#"
+        UPDATE links
+        SET target_url = COALESCE($3, target_url),
+            name = CASE WHEN $4 THEN $5 ELSE name END,
+            status = COALESCE($6, status),
+            expires_at = CASE WHEN $7 THEN $8 ELSE expires_at END,
+            updated_at = now(),
+            version = version + 1
+        WHERE code = $1 AND owner_id = $2 AND deleted_at IS NULL
+        RETURNING id, code, target_url, created_at, expires_at, deleted_at,
+                  name, status, updated_at, version
+        "#,
+    )
+    .bind(code)
+    .bind(owner_id)
+    .bind(changes.target_url.as_deref())
+    .bind(changes.name.is_some())
+    .bind(changes.name.as_ref().and_then(Option::as_deref))
+    .bind(changes.status.map(LinkStatus::as_str))
+    .bind(changes.expires_at.is_some())
+    .bind(changes.expires_at.flatten())
+    .fetch_optional(pool)
+    .await?;
+
+    Ok(row.as_ref().map(link_from_row))
 }
 
 /// Returns `true` when an active link owned by `owner_id` was deleted.
@@ -247,9 +302,10 @@ pub struct LinkListItem {
 
 /// Filters shared by the page and the total, so both always agree.
 ///
-/// `$2` is an escaped `ILIKE` pattern and `$3` selects expired (`true`) or
-/// active (`false`) links; NULL disables either filter. The expiry boundary
-/// matches the redirect: a link is expired once `expires_at <= now()`.
+/// `$2` is an escaped `ILIKE` pattern and `$3` a status; NULL disables either
+/// filter. Every link has exactly one status: `expired` if its date passed,
+/// otherwise the stored one. The expiry boundary matches the redirect: a link is
+/// expired once `expires_at <= now()`.
 macro_rules! listing_filter {
     () => {
         r#"
@@ -258,8 +314,8 @@ macro_rules! listing_filter {
         AND ($2::text IS NULL
              OR l.code ILIKE $2 ESCAPE '\'
              OR l.target_url ILIKE $2 ESCAPE '\')
-        AND ($3::boolean IS NULL
-             OR COALESCE(l.expires_at <= now(), FALSE) = $3)
+        AND ($3::text IS NULL
+             OR $3 = CASE WHEN l.expires_at <= now() THEN 'expired' ELSE l.status END)
         "#
     };
 }
@@ -280,7 +336,7 @@ pub async fn list_links(
     owner_id: i64,
     listing: &Listing,
 ) -> Result<LinkPage, sqlx::Error> {
-    let expired = listing.status.map(|status| status == StatusFilter::Expired);
+    let status = listing.status.map(StatusFilter::as_str);
 
     let total: i64 = sqlx::query_scalar(concat!(
         "SELECT count(*) FROM links l WHERE",
@@ -288,7 +344,7 @@ pub async fn list_links(
     ))
     .bind(owner_id)
     .bind(listing.search_pattern.as_deref())
-    .bind(expired)
+    .bind(status)
     .fetch_one(pool)
     .await?;
 
@@ -302,7 +358,8 @@ pub async fn list_links(
                COALESCE(s.total_clicks, 0) AS total_clicks,
                s.last_clicked_at
         FROM (
-            SELECT l.id, l.code, l.target_url, l.created_at, l.expires_at, l.deleted_at
+            SELECT l.id, l.code, l.target_url, l.created_at, l.expires_at, l.deleted_at,
+                   l.name, l.status, l.updated_at, l.version
             FROM links l
             WHERE
         "#,
@@ -317,7 +374,7 @@ pub async fn list_links(
     ))
     .bind(owner_id)
     .bind(listing.search_pattern.as_deref())
-    .bind(expired)
+    .bind(status)
     .bind(listing.limit)
     .bind(listing.offset)
     .fetch_all(pool)

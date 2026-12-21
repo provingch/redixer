@@ -7,6 +7,28 @@ See the README for the first installation.
 alias dc='docker compose -f docker-compose.prod.yml'
 ```
 
+## What has been rehearsed
+
+Rehearsed on 2026-12-21 on a development machine, with release images, the real
+`docker-compose.prod.yml` and a test database with a handful of links. The release
+before editable links (`d16d077`) was updated to the one that adds them, rolled
+back, updated again and restored. **Nothing here has been rehearsed in
+production**, nor with its data, its reverse proxy or its load.
+
+| Step | Status |
+| --- | --- |
+| Deploy 1: release notes and alias query | **Not rehearsed** |
+| Deploy 2: keep the current image | Rehearsed |
+| Deploy 3: back up and list the backup | Rehearsed |
+| Deploy 4: `up -d --build`, with a migration | Rehearsed; the build took 6 minutes |
+| Deploy 4: `git pull` | **Not rehearsed**; the commit was checked out directly |
+| Deploy 5: checks | Rehearsed |
+| Roll back: previous image on the newer schema | Rehearsed, including login, create, list, statistics, redirect and delete |
+| Roll back: clear the redirect cache | Rehearsed |
+| Deploy again after a rollback | Rehearsed |
+| Restore the backup | Rehearsed on the same server |
+| Restore the backup on a new server | **Not rehearsed** |
+
 ## Rules for migrations
 
 - One migration per pull request, and only additive ones: new tables, or new
@@ -65,6 +87,21 @@ docker tag redixer:previous redixer:latest
 dc up -d --no-build
 ```
 
+Then **clear the redirect cache**. Each cache format has its own entries, so the
+older release may still find destinations from before the update:
+
+```bash
+dc exec -T redis sh -c "redis-cli --scan --pattern 'redixer:link:*' | xargs -r redis-cli del"
+```
+
+This only removes cached redirects, which are read again from PostgreSQL. Never
+use `FLUSHALL`: Redis also holds the clicks that were not counted yet. Clear the
+cache again when you deploy the newer release after a rollback.
+
+An older release ignores what it does not know. **Before editable links, paused
+links redirect again** while the older release runs; they are paused again once the
+newer one is back.
+
 If the failed release had applied migrations, the older binaries log this
 warning on every start and continue:
 
@@ -90,5 +127,9 @@ dc exec -T postgres pg_restore -U redixer -d redixer --clean --if-exists --singl
 dc start api worker
 ```
 
-Redis may still hold redirects that changed after the backup, for up to
-`REDIXER_CACHE_TTL_SECONDS` (one hour by default).
+Then clear the redirect cache as in [Roll back](#roll-back): it may hold redirects
+that changed after the backup.
+
+The backup also restores the list of applied migrations. If it was made before an
+update and the newer release is still installed, that release applies its
+migrations again when it starts.

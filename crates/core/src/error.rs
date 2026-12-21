@@ -32,6 +32,8 @@ pub enum ValidationError {
     InvalidAliasCharacters,
     #[error("alias '{0}' is reserved")]
     ReservedAlias(String),
+    #[error("name must be between 1 and 100 characters, without control characters")]
+    InvalidName,
     #[error("expiration must be in the future")]
     ExpirationInPast,
 }

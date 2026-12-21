@@ -8,6 +8,7 @@ use axum::Json;
 use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{FromRequest, FromRequestParts, Path, Query, Request};
 use axum::http::request::Parts;
+use serde::{Deserialize, Deserializer};
 
 use crate::error::ApiError;
 
@@ -21,6 +22,18 @@ pub fn reject_nul(field: &str, value: &str) -> Result<(), ApiError> {
         )));
     }
     Ok(())
+}
+
+/// Tells a missing field from `null`, for partial updates. With
+/// `#[serde(default, deserialize_with = "present")]`, a missing field is `None`
+/// and `null` is whatever `T` makes of it: `Some(None)` for an option, an error
+/// for a type that cannot be cleared.
+pub fn present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
 }
 
 /// `Json<T>` with an [`ApiError`] rejection.

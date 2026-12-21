@@ -92,8 +92,8 @@ fn generate_qr_svg(data: &str) -> Result<String, QrError> {
 
 /// Renders the QR code SVG for a given link code.
 ///
-/// Looks up the link in the database; if the link is expired or deleted,
-/// returns the appropriate `ApiError`.
+/// The owner can download it at any time, even while the link is paused or
+/// expired, because both can be undone. Only deleted links are a 404.
 #[utoipa::path(
     get,
     path = "/api/links/{code}/qr",
@@ -104,7 +104,6 @@ fn generate_qr_svg(data: &str) -> Result<String, QrError> {
         (status = 400, description = "Code contains a NUL character", body = crate::error::ErrorBody),
         (status = 401, description = "Authentication required", body = crate::error::ErrorBody),
         (status = 404, description = "Unknown or foreign link", body = crate::error::ErrorBody),
-        (status = 410, description = "Link has expired", body = crate::error::ErrorBody),
         (status = 500, description = "Unexpected failure", body = crate::error::ErrorBody),
     )
 )]
@@ -114,10 +113,6 @@ pub async fn qr_code(
     LinkCode(code): LinkCode,
 ) -> Result<impl IntoResponse, ApiError> {
     let link = resolve_link(&state, user.id, &code).await?;
-
-    if link.expires_at.is_some_and(|exp| chrono::Utc::now() > exp) {
-        return Err(ApiError::Gone);
-    }
 
     let svg =
         generate_qr_svg(&state.config.short_url(&link.code)).map_err(|_| ApiError::Internal)?;
