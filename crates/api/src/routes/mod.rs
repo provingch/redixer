@@ -2,6 +2,7 @@ pub mod account;
 pub mod capabilities;
 pub mod health;
 pub mod home;
+mod link_page;
 pub mod links;
 pub mod qr;
 pub mod redirect;

@@ -1,6 +1,6 @@
 use axum::Json;
-use axum::extract::{Path, State};
-use axum::http::{HeaderValue, Method, StatusCode, header};
+use axum::extract::{Path, Request, State};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use chrono::Utc;
 use serde::Serialize;
@@ -8,6 +8,7 @@ use utoipa::ToSchema;
 
 use crate::cache::CachedEntry;
 use crate::repository::{self, RedirectTarget};
+use crate::routes::link_page;
 use crate::state::AppState;
 
 /// Errors produced by the redirect path.
@@ -30,16 +31,39 @@ impl From<sqlx::Error> for RedirectError {
     }
 }
 
-impl IntoResponse for RedirectError {
-    fn into_response(self) -> Response {
-        let (status, message) = match self {
-            Self::InvalidCode => (StatusCode::BAD_REQUEST, "invalid link code"),
-            Self::NotFound => (StatusCode::NOT_FOUND, "link not found"),
-            Self::Gone => (StatusCode::GONE, "link has expired"),
-            Self::Internal => (StatusCode::INTERNAL_SERVER_ERROR, "internal server error"),
+impl RedirectError {
+    /// Visitors scanning a printed QR get a page; other clients keep the JSON.
+    fn into_response_for(self, headers: &HeaderMap) -> Response {
+        let (status, message, page) = match self {
+            Self::InvalidCode => (StatusCode::BAD_REQUEST, "invalid link code", None),
+            Self::NotFound => (
+                StatusCode::NOT_FOUND,
+                "link not found",
+                Some(link_page::NOT_FOUND),
+            ),
+            Self::Gone => (StatusCode::GONE, "link has expired", Some(link_page::GONE)),
+            Self::Internal => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal server error",
+                None,
+            ),
         };
 
-        (status, Json(RedirectErrorBody { error: message })).into_response()
+        let Some(page) = page else {
+            return (status, Json(RedirectErrorBody { error: message })).into_response();
+        };
+
+        // The body depends on `Accept`, and the link may exist or be available
+        // again later, so neither version may be reused by a cache.
+        let mut response = if link_page::prefers_html(headers) {
+            (status, page.render()).into_response()
+        } else {
+            (status, Json(RedirectErrorBody { error: message })).into_response()
+        };
+        let headers = response.headers_mut();
+        headers.insert(header::VARY, HeaderValue::from_static("Accept"));
+        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        response
     }
 }
 
@@ -56,21 +80,37 @@ pub(crate) struct RedirectErrorBody {
     responses(
         (status = 302, description = "Redirect to the stored target URL; Location header is set"),
         (status = 400, description = "Code contains a NUL character", body = RedirectErrorBody),
-        (status = 404, description = "Link not found", body = RedirectErrorBody),
-        (status = 410, description = "Link has expired", body = RedirectErrorBody),
+        (status = 404, description = "Link not found; an HTML page if `Accept` prefers `text/html`", content(
+            (RedirectErrorBody = "application/json"),
+            (String = "text/html"),
+        )),
+        (status = 410, description = "Link has expired; an HTML page if `Accept` prefers `text/html`", content(
+            (RedirectErrorBody = "application/json"),
+            (String = "text/html"),
+        )),
         (status = 500, description = "Unexpected failure", body = RedirectErrorBody),
     )
 )]
 pub async fn redirect(
     State(state): State<AppState>,
     Path(code): Path<String>,
-    method: Method,
+    request: Request,
+) -> Response {
+    follow(&state, code, request.method())
+        .await
+        .unwrap_or_else(|error| error.into_response_for(request.headers()))
+}
+
+async fn follow(
+    state: &AppState,
+    code: String,
+    method: &Method,
 ) -> Result<Response, RedirectError> {
     if code.contains('\0') {
         return Err(RedirectError::InvalidCode);
     }
 
-    let target = resolve_target(&state, &code).await?;
+    let target = resolve_target(state, &code).await?;
 
     if is_expired(target.expires_at) {
         metrics::counter!("redixer_redirect_expired_total").increment(1);
@@ -80,7 +120,7 @@ pub async fn redirect(
     // Analytic writes stay off the redirect's critical path: a Redis failure
     // here only loses a click event, never the redirect. HEAD does not visit the
     // destination, so it is not a click.
-    if method != Method::HEAD
+    if *method != Method::HEAD
         && let Some(clicks) = &state.clicks
     {
         match clicks.publish(&code).await {
