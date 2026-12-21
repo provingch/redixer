@@ -41,6 +41,8 @@ pub enum ApiError {
     InvalidCredentials,
     #[error("invalid request: {0}")]
     InvalidRequest(String),
+    #[error("{0}")]
+    InvalidPagination(String),
     #[error(transparent)]
     Database(#[from] sqlx::Error),
     #[error("internal server error")]
@@ -50,9 +52,10 @@ pub enum ApiError {
 impl ApiError {
     fn status(&self) -> StatusCode {
         match self {
-            Self::Validation(_) | Self::BadRequest(_) | Self::InvalidRequest(_) => {
-                StatusCode::BAD_REQUEST
-            }
+            Self::Validation(_)
+            | Self::BadRequest(_)
+            | Self::InvalidRequest(_)
+            | Self::InvalidPagination(_) => StatusCode::BAD_REQUEST,
             Self::NotFound | Self::RouteNotFound => StatusCode::NOT_FOUND,
             Self::AliasTaken | Self::UsernameTaken | Self::EmailLinked => StatusCode::CONFLICT,
             Self::Gone => StatusCode::GONE,
@@ -79,6 +82,7 @@ impl ApiError {
                 ValidationError::ExpirationInPast => "expiration_in_past",
             },
             Self::BadRequest(_) | Self::InvalidRequest(_) => "invalid_request",
+            Self::InvalidPagination(_) => "invalid_pagination",
             Self::NotFound | Self::RouteNotFound => "not_found",
             Self::AliasTaken => "alias_taken",
             Self::UsernameTaken => "username_taken",
@@ -95,7 +99,9 @@ impl ApiError {
     fn message(&self) -> String {
         match self {
             Self::Validation(error) => error.to_string(),
-            Self::BadRequest(message) | Self::InvalidRequest(message) => message.clone(),
+            Self::BadRequest(message)
+            | Self::InvalidRequest(message)
+            | Self::InvalidPagination(message) => message.clone(),
             Self::NotFound => "link not found".to_owned(),
             Self::RouteNotFound => "resource not found".to_owned(),
             Self::AliasTaken => "alias is already in use".to_owned(),
@@ -305,6 +311,14 @@ mod tests {
             assert_eq!(api_error.status(), StatusCode::BAD_REQUEST);
             assert_eq!(api_error.code(), expected);
         }
+    }
+
+    #[test]
+    fn pagination_errors_have_their_own_code() {
+        let error = ApiError::InvalidPagination("limit must be between 1 and 100".to_owned());
+        assert_eq!(error.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(error.code(), "invalid_pagination");
+        assert_eq!(error.message(), "limit must be between 1 and 100");
     }
 
     #[test]
