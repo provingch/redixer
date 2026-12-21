@@ -152,6 +152,17 @@ No index was added. `EXPLAIN ANALYZE` on PostgreSQL 17 with 200,000 links and
 A partial index on active links saves well under a millisecond, which does not
 justify a migration.
 
+Search (`q=abc`) measured separately, five runs each, server-side time:
+
+| Account | Page | Total |
+| --- | --- | --- |
+| 10,000 links in a table of 200,000 | 6–9 ms | 8–13 ms |
+| 200,000 links in one account | 69–72 ms | 68–81 ms |
+
+Search reads every link of the account, so the cost grows with the account and
+not with the table. That is acceptable for now; a trigram index (`pg_trgm`) is
+the next step if accounts reach that size.
+
 ## D5 — Capabilities are honest
 
 `GET /api/capabilities` returns the public base URL, a flat `features` object
