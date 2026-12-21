@@ -1,7 +1,8 @@
 //! QR code generation for short links.
 //!
 //! Exposes `GET /api/links/{code}/qr` which returns an SVG QR code
-//! encoding the full redirect URL for the given link code.
+//! encoding the short URL of the link, never its destination: scans must go
+//! through the redirect to be counted.
 //!
 //! The SVG is self-contained and can be embedded directly in HTML or
 //! downloaded by the client. No external services are required.
@@ -110,16 +111,14 @@ pub async fn qr_code(
     user: CurrentUser,
     Path(code): Path<String>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let target = resolve_link(&state, user.id, &code).await?;
+    let link = resolve_link(&state, user.id, &code).await?;
 
-    if target
-        .expires_at
-        .is_some_and(|exp| chrono::Utc::now() > exp)
-    {
+    if link.expires_at.is_some_and(|exp| chrono::Utc::now() > exp) {
         return Err(ApiError::Gone);
     }
 
-    let svg = generate_qr_svg(&target.target_url).map_err(|_| ApiError::Internal)?;
+    let svg =
+        generate_qr_svg(&state.config.short_url(&link.code)).map_err(|_| ApiError::Internal)?;
 
     Ok(QrResponse { svg })
 }

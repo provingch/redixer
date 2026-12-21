@@ -110,6 +110,7 @@ under `/api`.
 Notes:
 
 - `qr_url` is built from `PUBLIC_BASE_URL` and points to the SVG QR endpoint.
+  The QR code encodes `short_url`, never `target_url`, so scans are counted.
   The backend does not add PNG or PDF handlers; the styled QR is rendered by the
   frontend.
 - `GET /api/links/{code}/stats` accepts `days` between 1 and 90 and defaults to
