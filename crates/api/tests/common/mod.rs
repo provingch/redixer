@@ -224,6 +224,26 @@ impl TestApp {
         .await
     }
 
+    /// Sends a request with any method, headers and body.
+    pub async fn send(
+        &self,
+        method: &str,
+        uri: &str,
+        headers: &[(&str, &str)],
+        body: &str,
+    ) -> TestResponse {
+        let mut request = Request::builder().method(method).uri(uri);
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        self.request(
+            request
+                .body(Body::from(body.to_owned()))
+                .expect("failed to build request"),
+        )
+        .await
+    }
+
     pub async fn get_with_cookie(&self, uri: &str, cookie: &str) -> TestResponse {
         self.request(
             Request::builder()

@@ -11,6 +11,7 @@ pub mod rate_limit;
 pub mod repository;
 pub mod request_id;
 pub mod routes;
+pub mod same_origin;
 pub mod state;
 
 use axum::Router;

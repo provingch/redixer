@@ -35,6 +35,8 @@ pub enum ApiError {
     Gone,
     #[error("rate limit exceeded")]
     RateLimited { retry_after_seconds: u64 },
+    #[error("cross-origin request rejected")]
+    CrossOrigin,
     #[error("authentication required")]
     Unauthorized,
     #[error("invalid username or password")]
@@ -59,6 +61,7 @@ impl ApiError {
             Self::NotFound | Self::RouteNotFound => StatusCode::NOT_FOUND,
             Self::AliasTaken | Self::UsernameTaken | Self::EmailLinked => StatusCode::CONFLICT,
             Self::Gone => StatusCode::GONE,
+            Self::CrossOrigin => StatusCode::FORBIDDEN,
             Self::RateLimited { .. } => StatusCode::TOO_MANY_REQUESTS,
             Self::Unauthorized | Self::InvalidCredentials => StatusCode::UNAUTHORIZED,
             Self::Database(_) | Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
@@ -88,6 +91,7 @@ impl ApiError {
             Self::UsernameTaken => "username_taken",
             Self::EmailLinked => "email_linked",
             Self::Gone => "link_expired",
+            Self::CrossOrigin => "cross_origin_request",
             Self::RateLimited { .. } => "rate_limited",
             Self::Unauthorized => "unauthorized",
             Self::InvalidCredentials => "invalid_credentials",
@@ -108,6 +112,7 @@ impl ApiError {
             Self::UsernameTaken => "username is already taken".to_owned(),
             Self::EmailLinked => "email is already linked to another account".to_owned(),
             Self::Gone => "link has expired".to_owned(),
+            Self::CrossOrigin => "cross-origin request rejected".to_owned(),
             Self::RateLimited { .. } => "rate limit exceeded".to_owned(),
             Self::Unauthorized => "authentication required".to_owned(),
             Self::InvalidCredentials => "invalid username or password".to_owned(),
