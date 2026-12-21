@@ -30,10 +30,20 @@ one address, so with the normal limit (30 requests, then one every two seconds)
 link creation would only measure `429` responses. The limiter still runs and its
 Redis round trip is still part of the result. Redirects are never rate limited.
 
-## Not working yet
+## Before quoting a number
+
+- **Analytics events are lost at full load.** In one hot cache run at about
+  24,000 redirects per second, 34% of the clicks (220,227 of 651,936) were never
+  counted: the stream is trimmed before the worker reads them. Redirects are not
+  affected. The rate at which losses start has not been measured.
+- **k6 and the service share one machine** and compete for CPU, so the results
+  compare versions; they do not size production.
+
+## Removed scripts
 
 `redixer-benchmarks.js`, `redixer-click-publish.js` and `redixer-rate-limit.js`
-do not load in k6: they start with text outside a comment. They also lack
-authentication, which was added later.
+never loaded in k6 and were removed; they remain in the Git history. The first
+two repeated the scenarios above. The rate limiter is covered by the integration
+tests in `crates/api/tests/links.rs`.
 
 Results: [2026-12-21 baseline](../results/2026-12-21-baseline/README.md).
