@@ -55,6 +55,7 @@ Every 4xx or 5xx response under `/api/*` uses one shape:
 | Reserved alias | 400 | `reserved_alias` |
 | Expiration in the past | 400 | `expiration_in_past` |
 | Name empty, too long or with control characters | 400 | `invalid_name` |
+| `max_scans` below 1 or above 1000000000 | 400 | `invalid_max_scans` |
 | Malformed JSON, invalid query, wrong content type | 400 | `invalid_request` |
 | Pagination outside its bounds | 400 | `invalid_pagination` |
 | Alias already in use | 409 | `alias_taken` |
@@ -154,6 +155,7 @@ QR codes keep working. The body has one or more of these fields:
 | `name` | Display name, 1 to 100 characters after trimming | clears it |
 | `status` | `active` or `paused` | rejected |
 | `expires_at` | Future date | removes the expiry |
+| `max_scans` | Whole number from 1 to 1000000000 | removes the limit |
 
 - A missing field keeps its value. An empty body, an unknown field or an attempt
   to change `code` returns 400 `invalid_request`. If any field is invalid,
@@ -162,15 +164,34 @@ QR codes keep working. The body has one or more of these fields:
   deleted and foreign links are a 404.
 - Concurrent edits of different fields are all kept. For the same field, the last
   one wins.
-- `/{code}` answers 410 while the link is paused.
+- `/{code}` answers 410 while the link is paused or over its scan limit.
 - **The change is normally visible at once.** If Redis fails after PostgreSQL has
   saved the change, the response is still 200, but the previous destination or
   state can keep being served for up to `REDIXER_CACHE_TTL_SECONDS` (one hour by
   default). The same applies to `DELETE`. The server logs it and counts it in
   `redixer_cache_write_errors_total`.
 
-`POST /api/links` also accepts `name`. In `LinkResponse`, `status` is the state
+`POST /api/links` also accepts `name` and `max_scans`. In `LinkResponse`, `status` is the state
 chosen by the owner; whether the link has expired depends on `expires_at`.
+
+## Scan limit
+
+A link with `max_scans` redirects that many times and then answers 410, with the
+same page or JSON as a paused link. The owner can raise or remove the limit.
+
+- **Every `GET /{code}` that redirects counts**, including the link previews of
+  messaging apps, crawlers and repeated visits by one person. Filtering bots is
+  planned for B3. `HEAD` does not count, and neither do rejected visits.
+- The limit counts scans since the link was created, not since the limit was set.
+- Simultaneous scans cannot exceed the limit while Redis works.
+- If Redis is unavailable, visitors are let through unless PostgreSQL already
+  shows that the limit was reached, so a link can exceed its limit. The same can
+  happen if Redis loses its data, because clicks that were not aggregated yet are
+  forgotten.
+- `limit_reached` in `LinkResponse` compares `total_clicks` with `max_scans`. It is
+  **approximate**: `total_clicks` is updated with a delay and can miss clicks
+  under extreme load, so a link may already answer 410 while it is still `false`.
+- A link that reached its limit still matches `status=active`.
 
 ## Listing
 
@@ -221,7 +242,7 @@ a dependency is down.
     "dynamic_qr": true,
     "link_name": true,
     "link_status": true,
-    "scan_limit": false,
+    "scan_limit": true,
     "rich_analytics": false,
     "public_stats": false,
     "tags": false,
@@ -234,6 +255,7 @@ a dependency is down.
     "alias_min_length": 3,
     "alias_max_length": 32,
     "name_max_length": 100,
+    "max_scans_max": 1000000000,
     "stats_default_days": 7,
     "stats_max_days": 90,
     "list_default_limit": 20,
@@ -260,7 +282,7 @@ this object as a contract and should hide actions whose flag is `false`.
 | `dynamic_qr` | QR target can be changed without changing the short code. | B2, active |
 | `link_name` | Links have an editable display name. | B2, active |
 | `link_status` | Links have an active/paused state. | B2, active |
-| `scan_limit` | Links enforce a maximum number of scans. | B2 |
+| `scan_limit` | Links enforce a maximum number of scans. | B2, active |
 | `rich_analytics` | Additional analytics beyond total and daily clicks. | Planned, B3 |
 | `public_stats` | Public shareable statistics page. | Planned, B3 |
 | `tags` | Links can be grouped with tags. | Planned, B4 |

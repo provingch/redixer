@@ -4,7 +4,7 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use chrono::{DateTime, Utc};
 use redixer_core::validation::{
-    validate_alias, validate_expiration, validate_name, validate_target_url,
+    validate_alias, validate_expiration, validate_max_scans, validate_name, validate_target_url,
 };
 use redixer_core::{Config, LinkStatus};
 use serde::{Deserialize, Serialize};
@@ -28,10 +28,13 @@ pub struct CreateLinkRequest {
     name: Option<String>,
     #[serde(default)]
     expires_at: Option<DateTime<Utc>>,
+    /// Scans allowed before the link answers 410, 1 to 1000000000.
+    #[serde(default)]
+    max_scans: Option<i64>,
 }
 
-/// Fields to change. A missing field keeps its value; `null` clears `name` or
-/// `expires_at`. The code can never change, because it may be printed.
+/// Fields to change. A missing field keeps its value; `null` clears `name`,
+/// `expires_at` or `max_scans`. The code can never change, because it may be printed.
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateLinkRequest {
@@ -49,6 +52,10 @@ pub struct UpdateLinkRequest {
     #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<DateTime<Utc>>)]
     expires_at: Option<Option<DateTime<Utc>>>,
+    /// Counts every scan since the link was created, not since the edit.
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<i64>)]
+    max_scans: Option<Option<i64>>,
 }
 
 impl TryFrom<UpdateLinkRequest> for LinkChanges {
@@ -60,15 +67,24 @@ impl TryFrom<UpdateLinkRequest> for LinkChanges {
             name,
             status,
             expires_at,
+            max_scans,
         } = request;
-        if url.is_none() && name.is_none() && status.is_none() && expires_at.is_none() {
+        if url.is_none()
+            && name.is_none()
+            && status.is_none()
+            && expires_at.is_none()
+            && max_scans.is_none()
+        {
             return Err(ApiError::BadRequest(
-                "at least one of url, name, status or expires_at is required".to_owned(),
+                "at least one of url, name, status, expires_at or max_scans is required".to_owned(),
             ));
         }
 
         if let Some(Some(expires_at)) = expires_at {
             validate_expiration(expires_at)?;
+        }
+        if let Some(Some(max_scans)) = max_scans {
+            validate_max_scans(max_scans)?;
         }
         Ok(Self {
             target_url: url
@@ -80,6 +96,7 @@ impl TryFrom<UpdateLinkRequest> for LinkChanges {
             },
             status,
             expires_at,
+            max_scans,
         })
     }
 }
@@ -99,12 +116,21 @@ pub struct LinkResponse {
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
     expires_at: Option<DateTime<Utc>>,
+    max_scans: Option<i64>,
+    /// Whether `total_clicks` reached `max_scans`. Approximate: `total_clicks`
+    /// is updated with a delay, so the link can stop a little earlier.
+    limit_reached: bool,
     total_clicks: i64,
     last_clicked_at: Option<DateTime<Utc>>,
 }
 
 impl LinkResponse {
-    fn from_link(link: &redixer_core::Link, config: &Config) -> Self {
+    fn new(
+        link: &redixer_core::Link,
+        total_clicks: i64,
+        last_clicked_at: Option<DateTime<Utc>>,
+        config: &Config,
+    ) -> Self {
         Self {
             code: link.code.clone(),
             short_url: config.short_url(&link.code),
@@ -119,17 +145,15 @@ impl LinkResponse {
             created_at: link.created_at,
             updated_at: link.updated_at,
             expires_at: link.expires_at,
-            total_clicks: 0,
-            last_clicked_at: None,
+            max_scans: link.max_scans,
+            limit_reached: link.max_scans.is_some_and(|max| total_clicks >= max),
+            total_clicks,
+            last_clicked_at,
         }
     }
 
     fn from_item(item: &repository::LinkListItem, config: &Config) -> Self {
-        Self {
-            total_clicks: item.total_clicks,
-            last_clicked_at: item.last_clicked_at,
-            ..Self::from_link(&item.link, config)
-        }
+        Self::new(&item.link, item.total_clicks, item.last_clicked_at, config)
     }
 }
 
@@ -140,7 +164,7 @@ impl LinkResponse {
     request_body = CreateLinkRequest,
     responses(
         (status = 201, description = "Link created", body = LinkResponse),
-        (status = 400, description = "Invalid URL, alias, name or expiration", body = ErrorBody),
+        (status = 400, description = "Invalid URL, alias, name, expiration or scan limit", body = ErrorBody),
         (status = 401, description = "Authentication required", body = ErrorBody),
         (status = 403, description = "Request sent by a page on another origin", body = ErrorBody),
         (status = 409, description = "Alias already in use", body = ErrorBody),
@@ -162,6 +186,9 @@ pub async fn create_link(
     if let Some(expires_at) = payload.expires_at {
         validate_expiration(expires_at)?;
     }
+    if let Some(max_scans) = payload.max_scans {
+        validate_max_scans(max_scans)?;
+    }
 
     let link = repository::create_link(
         &state.pool,
@@ -170,13 +197,14 @@ pub async fn create_link(
         alias,
         name,
         payload.expires_at,
+        payload.max_scans,
     )
     .await?;
     metrics::counter!("redixer_links_created_total").increment(1);
 
     Ok((
         StatusCode::CREATED,
-        Json(LinkResponse::from_link(&link, &state.config)),
+        Json(LinkResponse::new(&link, 0, None, &state.config)),
     ))
 }
 
@@ -203,11 +231,12 @@ pub async fn get_link(
         .ok_or(ApiError::NotFound)?;
     let stats = repository::find_stats(&state.pool, &code).await?;
 
-    let mut response = LinkResponse::from_link(&link, &state.config);
-    response.total_clicks = stats.total_clicks;
-    response.last_clicked_at = stats.last_clicked_at;
-
-    Ok(Json(response))
+    Ok(Json(LinkResponse::new(
+        &link,
+        stats.total_clicks,
+        stats.last_clicked_at,
+        &state.config,
+    )))
 }
 
 /// Changes a link without changing its code, so printed QR codes keep working.
@@ -235,27 +264,22 @@ pub async fn update_link(
 ) -> Result<Json<LinkResponse>, ApiError> {
     let changes = LinkChanges::try_from(payload)?;
 
-    let link = finish({
+    let item = finish({
         let state = state.clone();
         async move {
-            let link = repository::update_link(&state.pool, user.id, &code, &changes).await?;
-            if let (Some(link), Some(cache)) = (&link, &state.cache) {
-                let entry = CachedLink::from(link);
+            let item = repository::update_link(&state.pool, user.id, &code, &changes).await?;
+            if let (Some(item), Some(cache)) = (&item, &state.cache) {
+                let entry = CachedLink::new(&item.link, item.total_clicks);
                 report_cache_write("update", &code, cache.store(&code, &entry).await);
             }
-            Ok(link)
+            Ok(item)
         }
     })
     .await?
     .ok_or(ApiError::NotFound)?;
     metrics::counter!("redixer_links_updated_total").increment(1);
 
-    let stats = repository::find_stats(&state.pool, &link.code).await?;
-    let mut response = LinkResponse::from_link(&link, &state.config);
-    response.total_clicks = stats.total_clicks;
-    response.last_clicked_at = stats.last_clicked_at;
-
-    Ok(Json(response))
+    Ok(Json(LinkResponse::from_item(&item, &state.config)))
 }
 
 #[utoipa::path(
@@ -281,6 +305,13 @@ pub async fn delete_link(
         let deleted = repository::soft_delete(&state.pool, user.id, &code).await?;
         if deleted && let Some(cache) = &state.cache {
             report_cache_write("delete", &code, cache.invalidate(&code).await);
+        }
+        if deleted
+            && let Some(scans) = &state.scans
+            && let Err(error) = scans.forget(&code).await
+        {
+            // Harmless: the code is never reused.
+            tracing::warn!(error = %error, code = %code, "failed to remove the scan counter");
         }
         Ok(deleted)
     })

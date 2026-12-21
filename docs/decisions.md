@@ -235,3 +235,18 @@ backend in `docs/architecture.md` and the README.
   if it is paused, so the three filters add up to the whole list.
 - **The QR and the detail of an expired or paused link stay available** to its
   owner. This replaces the 410 `link_expired` of B1.
+
+## D10 — Scan limit
+
+- **Redis counts, PostgreSQL provides the floor.** The worker updates PostgreSQL
+  with a delay, so it cannot enforce a limit alone. One script takes the larger of
+  the Redis counter and the total PostgreSQL knew when the link was cached,
+  compares it with the limit and adds one. A counter that is missing, or that
+  stopped while the link had no limit or an older release was running, needs no
+  separate step that could race.
+- **It fails open.** A printed code that stops working because of a Redis problem
+  is worse than a few extra scans. If PostgreSQL alone already shows that the
+  limit was reached, the link stays closed.
+- **`limit_reached` comes from PostgreSQL**, so the listing never queries Redis
+  per row.
+- **Links without a limit make no extra Redis call.**

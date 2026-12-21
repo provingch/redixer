@@ -6,7 +6,7 @@
 use axum::Json;
 use axum::extract::State;
 use redixer_core::short_code::{MAX_ALIAS_LEN, MIN_ALIAS_LEN};
-use redixer_core::validation::{MAX_NAME_LENGTH, MAX_URL_LENGTH};
+use redixer_core::validation::{MAX_NAME_LENGTH, MAX_SCAN_LIMIT, MAX_URL_LENGTH};
 use serde::Serialize;
 use utoipa::ToSchema;
 
@@ -38,7 +38,7 @@ pub async fn capabilities(State(state): State<AppState>) -> Json<CapabilitiesRes
             dynamic_qr: true,
             link_name: true,
             link_status: true,
-            scan_limit: false,
+            scan_limit: true,
             rich_analytics: false,
             public_stats: false,
             tags: false,
@@ -51,6 +51,7 @@ pub async fn capabilities(State(state): State<AppState>) -> Json<CapabilitiesRes
             alias_min_length: MIN_ALIAS_LEN,
             alias_max_length: MAX_ALIAS_LEN,
             name_max_length: MAX_NAME_LENGTH,
+            max_scans_max: MAX_SCAN_LIMIT,
             stats_default_days: DEFAULT_DAYS,
             stats_max_days: MAX_DAYS,
             list_default_limit: DEFAULT_LIMIT,
@@ -101,6 +102,8 @@ pub struct Limits {
     pub alias_max_length: usize,
     /// In characters.
     pub name_max_length: usize,
+    /// Highest accepted `max_scans`.
+    pub max_scans_max: i64,
     pub stats_default_days: u32,
     pub stats_max_days: u32,
     pub list_default_limit: i64,

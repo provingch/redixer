@@ -314,7 +314,7 @@ function toLink(l){
     paused:l.status=="paused",
     created:Date.parse(l.created_at),
     exp:l.expires_at?Date.parse(l.expires_at):null,
-    tag:"",max:0,fb:"",
+    tag:"",max:l.max_scans||0,fb:"",
     daily:Array(14).fill(0),last:l.last_clicked_at?Date.parse(l.last_clicked_at):null,
     ref:[0,0,0,0],dev:[0,0,0],
     total_clicks:l.total_clicks||0

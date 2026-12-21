@@ -25,13 +25,13 @@ async fn reports_capabilities_without_authentication() {
         "dynamic_qr",
         "link_name",
         "link_status",
+        "scan_limit",
     ] {
         assert_eq!(body["features"][flag], true, "{flag} should be supported");
     }
 
     // Planned, not implemented yet.
     for flag in [
-        "scan_limit",
         "rich_analytics",
         "public_stats",
         "tags",
@@ -52,6 +52,7 @@ async fn reports_capabilities_without_authentication() {
     assert_eq!(body["limits"]["alias_min_length"], 3);
     assert_eq!(body["limits"]["alias_max_length"], 32);
     assert_eq!(body["limits"]["name_max_length"], 100);
+    assert_eq!(body["limits"]["max_scans_max"], 1_000_000_000);
     assert_eq!(body["limits"]["stats_default_days"], 7);
     assert_eq!(body["limits"]["stats_max_days"], 90);
     assert_eq!(body["limits"]["list_default_limit"], 20);

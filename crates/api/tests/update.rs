@@ -50,6 +50,8 @@ async fn each_field_changes_alone_and_null_clears_it() {
             json!({ "expires_at": "2099-01-02T03:04:05Z" }),
             "expires_at",
         ),
+        (json!({ "max_scans": 1_000_000_000 }), "max_scans"),
+        (json!({ "max_scans": null }), "max_scans"),
         (json!({ "name": null }), "name"),
         (json!({ "expires_at": null }), "expires_at"),
         (json!({ "status": "active" }), "status"),
@@ -171,8 +173,11 @@ async fn invalid_changes_are_rejected_as_a_whole() {
         (json!({ "status": "expired" }), "invalid_request"),
         (json!({ "name": 7 }), "invalid_request"),
         (json!({ "code": "other" }), "invalid_request"),
-        // Not implemented yet, so it must not look accepted.
-        (json!({ "max_scans": 10 }), "invalid_request"),
+        (json!({ "max_scans": "10" }), "invalid_request"),
+        (json!({ "max_scans": 1.5 }), "invalid_request"),
+        (json!({ "max_scans": 0 }), "invalid_max_scans"),
+        (json!({ "max_scans": -1 }), "invalid_max_scans"),
+        (json!({ "max_scans": 1_000_000_001 }), "invalid_max_scans"),
         (json!({ "name": "" }), "invalid_name"),
         (json!({ "name": "a\0b" }), "invalid_name"),
         (json!({ "name": "ñ".repeat(101) }), "invalid_name"),
@@ -270,7 +275,7 @@ async fn a_failed_cache_write_does_not_fail_the_edit() {
     let code = create(&app, "broken").await;
     // A key of another type makes every cache read and write fail.
     let mut redis = app.redis.clone().unwrap();
-    let key = format!("redixer:link:v2:{code}");
+    let key = format!("redixer:link:v3:{code}");
     let _: () = redis.hset(&key, "field", "value").await.unwrap();
 
     let response = patch(&app, &code, &json!({ "url": "https://example.com/new" })).await;

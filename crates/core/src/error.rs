@@ -34,6 +34,8 @@ pub enum ValidationError {
     ReservedAlias(String),
     #[error("name must be between 1 and 100 characters, without control characters")]
     InvalidName,
+    #[error("max_scans must be between 1 and 1000000000")]
+    InvalidMaxScans,
     #[error("expiration must be in the future")]
     ExpirationInPast,
 }
