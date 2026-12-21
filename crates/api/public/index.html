@@ -358,9 +358,9 @@ $("#af").onsubmit=async e=>{
   if(password.length<10)return er.textContent="La contraseña debe tener al menos 10 caracteres.";
   const action=mode=="in"?"login":"register";
   try{
-    const user=action=="in"?await api.login(username,password):await api.register(username,password);
+    const user=action=="login"?await api.login(username,password):await api.register(username,password);
     await showApp(user);
-    toast(action=="in"?"Sesión iniciada":"Cuenta creada");
+    toast(action=="login"?"Sesión iniciada":"Cuenta creada");
   }catch(err){
     er.textContent=err.message||"No se pudo autenticar";
   }
