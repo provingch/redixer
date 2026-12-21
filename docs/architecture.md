@@ -28,7 +28,7 @@ GET /:code
   client -> api -> Redis GET (hit) ---------------------> XADD click -> 302
                  -> miss -> PostgreSQL
                     -> 404 if absent
-                    -> 410 if paused or expired
+                    -> 410 if paused, expired or over the scan limit
                     -> Redis SET with TTL unless newer
                  -> XADD click event -> 302 Found + Location
                                        + Cache-Control: no-store
@@ -57,6 +57,7 @@ PostgreSQL analytics write.
 | `status` | `TEXT` | `active` or `paused`; defaults to `active`. |
 | `updated_at` | `TIMESTAMPTZ` | Last edit; equal to `created_at` until then. |
 | `version` | `BIGINT` | Grows with every edit; orders cache writes. |
+| `max_scans` | `BIGINT` | Optional scan limit; `NULL` means no limit. |
 
 Analytics tables (Phase 3):
 
@@ -118,11 +119,11 @@ We return `302 Found` and `Cache-Control: no-store`.
 
 ### Redirect cache
 
-Each code is cached under `redixer:link:v2:{code}` as a small JSON value with two
+Each code is cached under `redixer:link:v3:{code}` as a small JSON value with two
 states:
 
 ```json
-{ "state": "link", "version": 3, "target_url": "https://example.com", "status": "active", "expires_at": null }
+{ "state": "link", "version": 3, "target_url": "https://example.com", "status": "active", "expires_at": null, "max_scans": null, "known_scans": 0 }
 { "state": "deleted" }
 ```
 
@@ -145,6 +146,12 @@ bounded.
 
 If the cache write after an edit or a delete fails, the request still succeeds:
 the database is correct, but the previous redirect may survive until its TTL.
+
+### Scan limit
+
+Links with `max_scans` have a counter in `redixer:scans:{code}`. It is not part of
+the redirect cache: clearing the cache keeps it. A Lua script compares and counts
+in one step, starting from the total in PostgreSQL. See decision D10.
 
 ### Rate limiting
 

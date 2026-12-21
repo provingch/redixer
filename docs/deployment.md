@@ -26,6 +26,7 @@ production**, nor with its data, its reverse proxy or its load.
 | Roll back: previous image on the newer schema | Rehearsed, including login, create, list, statistics, redirect and delete |
 | Roll back: clear the redirect cache | Rehearsed |
 | Deploy again after a rollback | Rehearsed |
+| Roll back from the scan limit release to the editable links one, and forward | Rehearsed the same day with release images: scans made in between counted towards the limit |
 | Restore the backup | Rehearsed on the same server |
 | Restore the backup on a new server | **Not rehearsed** |
 
@@ -95,12 +96,14 @@ dc exec -T redis sh -c "redis-cli --scan --pattern 'redixer:link:*' | xargs -r r
 ```
 
 This only removes cached redirects, which are read again from PostgreSQL. Never
-use `FLUSHALL`: Redis also holds the clicks that were not counted yet. Clear the
+use `FLUSHALL`: Redis also holds the clicks that were not counted yet and the
+counters of the scan limits. Clear the
 cache again when you deploy the newer release after a rollback.
 
 An older release ignores what it does not know. **Before editable links, paused
 links redirect again** while the older release runs; they are paused again once the
-newer one is back.
+newer one is back. **Before the scan limit, links over their limit redirect
+again**, and the scans of that period count towards the limit later.
 
 If the failed release had applied migrations, the older binaries log this
 warning on every start and continue:

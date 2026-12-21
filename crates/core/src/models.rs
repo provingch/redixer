@@ -42,6 +42,8 @@ pub struct Link {
     pub name: Option<String>,
     pub status: LinkStatus,
     pub updated_at: DateTime<Utc>,
+    /// `None` means no limit.
+    pub max_scans: Option<i64>,
     /// Internal: orders cache writes.
     pub version: i64,
 }

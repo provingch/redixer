@@ -9,6 +9,7 @@ use crate::short_code::{is_reserved_alias, is_valid_alias};
 pub const MAX_URL_LENGTH: usize = 2048;
 /// Counted in characters, like the database constraint.
 pub const MAX_NAME_LENGTH: usize = 100;
+pub const MAX_SCAN_LIMIT: i64 = 1_000_000_000;
 
 /// Parses and validates a user-provided destination URL.
 ///
@@ -63,6 +64,13 @@ pub fn validate_name(name: &str) -> Result<&str, ValidationError> {
         return Err(ValidationError::InvalidName);
     }
     Ok(name)
+}
+
+pub fn validate_max_scans(max_scans: i64) -> Result<(), ValidationError> {
+    if !(1..=MAX_SCAN_LIMIT).contains(&max_scans) {
+        return Err(ValidationError::InvalidMaxScans);
+    }
+    Ok(())
 }
 
 pub fn validate_expiration(expires_at: DateTime<Utc>) -> Result<(), ValidationError> {

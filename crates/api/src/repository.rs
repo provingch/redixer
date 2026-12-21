@@ -17,14 +17,15 @@ pub async fn create_link(
     alias: Option<&str>,
     name: Option<&str>,
     expires_at: Option<DateTime<Utc>>,
+    max_scans: Option<i64>,
 ) -> Result<Link, ApiError> {
     if let Some(alias) = alias {
         let row = sqlx::query(
             r#"
-            INSERT INTO links (code, target_url, expires_at, owner_id, name)
-            VALUES ($1, $2, $3, $4, $5)
+            INSERT INTO links (code, target_url, expires_at, owner_id, name, max_scans)
+            VALUES ($1, $2, $3, $4, $5, $6)
             RETURNING id, code, target_url, created_at, expires_at, deleted_at,
-                      name, status, updated_at, version
+                      name, status, updated_at, version, max_scans
             "#,
         )
         .bind(alias)
@@ -32,6 +33,7 @@ pub async fn create_link(
         .bind(expires_at)
         .bind(owner_id)
         .bind(name)
+        .bind(max_scans)
         .fetch_one(pool)
         .await
         .map_err(map_insert_error)?;
@@ -39,7 +41,7 @@ pub async fn create_link(
         return Ok(link_from_row(&row));
     }
 
-    create_with_generated_code(pool, owner_id, target_url, name, expires_at).await
+    create_with_generated_code(pool, owner_id, target_url, name, expires_at, max_scans).await
 }
 
 async fn create_with_generated_code(
@@ -48,6 +50,7 @@ async fn create_with_generated_code(
     target_url: &str,
     name: Option<&str>,
     expires_at: Option<DateTime<Utc>>,
+    max_scans: Option<i64>,
 ) -> Result<Link, ApiError> {
     for _ in 0..GENERATED_CODE_ATTEMPTS {
         // `nextval` is inferred as nullable by sqlx; `!` documents the invariant.
@@ -63,10 +66,10 @@ async fn create_with_generated_code(
 
         let result = sqlx::query(
             r#"
-            INSERT INTO links (id, code, target_url, expires_at, owner_id, name)
-            VALUES ($1, $2, $3, $4, $5, $6)
+            INSERT INTO links (id, code, target_url, expires_at, owner_id, name, max_scans)
+            VALUES ($1, $2, $3, $4, $5, $6, $7)
             RETURNING id, code, target_url, created_at, expires_at, deleted_at,
-                      name, status, updated_at, version
+                      name, status, updated_at, version, max_scans
             "#,
         )
         .bind(id)
@@ -75,6 +78,7 @@ async fn create_with_generated_code(
         .bind(expires_at)
         .bind(owner_id)
         .bind(name)
+        .bind(max_scans)
         .fetch_one(pool)
         .await;
 
@@ -102,6 +106,7 @@ fn link_from_row(row: &sqlx::postgres::PgRow) -> Link {
         status: LinkStatus::from_stored(row.get("status")),
         updated_at: row.get("updated_at"),
         version: row.get("version"),
+        max_scans: row.get("max_scans"),
     }
 }
 
@@ -113,7 +118,7 @@ pub async fn find_link(
     let row = sqlx::query(
         r#"
         SELECT id, code, target_url, created_at, expires_at, deleted_at,
-               name, status, updated_at, version
+               name, status, updated_at, version, max_scans
         FROM links
         WHERE code = $1 AND owner_id = $2 AND deleted_at IS NULL
         "#,
@@ -126,10 +131,15 @@ pub async fn find_link(
     Ok(row.as_ref().map(link_from_row))
 }
 
+/// The scan total is only read for links with a limit.
 pub async fn find_redirect(pool: &PgPool, code: &str) -> Result<Option<CachedLink>, sqlx::Error> {
     let row = sqlx::query(
         r#"
-        SELECT version, target_url, status, expires_at
+        SELECT version, target_url, status, expires_at, max_scans,
+               CASE WHEN max_scans IS NOT NULL THEN
+                   (SELECT s.total_clicks FROM link_stats s
+                    WHERE s.code = links.code COLLATE "default")
+               END AS known_scans
         FROM links
         WHERE code = $1 AND deleted_at IS NULL
         "#,
@@ -143,6 +153,8 @@ pub async fn find_redirect(pool: &PgPool, code: &str) -> Result<Option<CachedLin
         target_url: row.get("target_url"),
         status: LinkStatus::from_stored(row.get("status")),
         expires_at: row.get("expires_at"),
+        max_scans: row.get("max_scans"),
+        known_scans: row.get::<Option<i64>, _>("known_scans").unwrap_or(0),
     }))
 }
 
@@ -154,16 +166,18 @@ pub struct LinkChanges {
     pub name: Option<Option<String>>,
     pub status: Option<LinkStatus>,
     pub expires_at: Option<Option<DateTime<Utc>>>,
+    pub max_scans: Option<Option<i64>>,
 }
 
 /// Applies the changes in one statement, so concurrent edits of different
-/// fields are all kept. Returns `None` if the account has no such link.
+/// fields are all kept. Returns `None` if the account has no such link. The
+/// counters come with it, because the cache entry needs them.
 pub async fn update_link(
     pool: &PgPool,
     owner_id: i64,
     code: &str,
     changes: &LinkChanges,
-) -> Result<Option<Link>, sqlx::Error> {
+) -> Result<Option<LinkListItem>, sqlx::Error> {
     let row = sqlx::query(
         r#"
         UPDATE links
@@ -171,11 +185,16 @@ pub async fn update_link(
             name = CASE WHEN $4 THEN $5 ELSE name END,
             status = COALESCE($6, status),
             expires_at = CASE WHEN $7 THEN $8 ELSE expires_at END,
+            max_scans = CASE WHEN $9 THEN $10 ELSE max_scans END,
             updated_at = now(),
             version = version + 1
         WHERE code = $1 AND owner_id = $2 AND deleted_at IS NULL
         RETURNING id, code, target_url, created_at, expires_at, deleted_at,
-                  name, status, updated_at, version
+                  name, status, updated_at, version, max_scans,
+                  COALESCE((SELECT s.total_clicks FROM link_stats s
+                            WHERE s.code = links.code COLLATE "default"), 0) AS total_clicks,
+                  (SELECT s.last_clicked_at FROM link_stats s
+                   WHERE s.code = links.code COLLATE "default") AS last_clicked_at
         "#,
     )
     .bind(code)
@@ -186,10 +205,12 @@ pub async fn update_link(
     .bind(changes.status.map(LinkStatus::as_str))
     .bind(changes.expires_at.is_some())
     .bind(changes.expires_at.flatten())
+    .bind(changes.max_scans.is_some())
+    .bind(changes.max_scans.flatten())
     .fetch_optional(pool)
     .await?;
 
-    Ok(row.as_ref().map(link_from_row))
+    Ok(row.as_ref().map(item_from_row))
 }
 
 /// Returns `true` when an active link owned by `owner_id` was deleted.
@@ -300,6 +321,14 @@ pub struct LinkListItem {
     pub last_clicked_at: Option<DateTime<Utc>>,
 }
 
+fn item_from_row(row: &sqlx::postgres::PgRow) -> LinkListItem {
+    LinkListItem {
+        link: link_from_row(row),
+        total_clicks: row.get("total_clicks"),
+        last_clicked_at: row.get("last_clicked_at"),
+    }
+}
+
 /// Filters shared by the page and the total, so both always agree.
 ///
 /// `$2` is an escaped `ILIKE` pattern and `$3` a status; NULL disables either
@@ -359,7 +388,7 @@ pub async fn list_links(
                s.last_clicked_at
         FROM (
             SELECT l.id, l.code, l.target_url, l.created_at, l.expires_at, l.deleted_at,
-                   l.name, l.status, l.updated_at, l.version
+                   l.name, l.status, l.updated_at, l.version, l.max_scans
             FROM links l
             WHERE
         "#,
@@ -380,14 +409,7 @@ pub async fn list_links(
     .fetch_all(pool)
     .await?;
 
-    let items = rows
-        .iter()
-        .map(|row| LinkListItem {
-            link: link_from_row(row),
-            total_clicks: row.get("total_clicks"),
-            last_clicked_at: row.get("last_clicked_at"),
-        })
-        .collect();
+    let items = rows.iter().map(item_from_row).collect();
 
     Ok(LinkPage { items, total })
 }

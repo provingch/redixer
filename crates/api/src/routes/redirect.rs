@@ -21,7 +21,7 @@ pub enum RedirectError {
     /// The code contains NUL, which PostgreSQL text cannot represent.
     InvalidCode,
     NotFound,
-    /// The owner paused the link.
+    /// The owner paused the link, or it reached its scan limit.
     Unavailable,
     Expired,
     Internal,
@@ -93,7 +93,7 @@ pub(crate) struct RedirectErrorBody {
             (RedirectErrorBody = "application/json"),
             (String = "text/html"),
         )),
-        (status = 410, description = "Link is paused or has expired; an HTML page if `Accept` prefers `text/html`", content(
+        (status = 410, description = "Link is paused, has expired or reached its scan limit; an HTML page if `Accept` prefers `text/html`", content(
             (RedirectErrorBody = "application/json"),
             (String = "text/html"),
         )),
@@ -130,12 +130,18 @@ async fn follow(
         return Err(RedirectError::Expired);
     }
 
+    let is_scan = *method != Method::HEAD;
+    if let Some(max_scans) = target.max_scans
+        && !scan_allowed(state, &code, max_scans, target.known_scans, is_scan).await
+    {
+        metrics::counter!("redixer_redirect_limit_reached_total").increment(1);
+        return Err(RedirectError::Unavailable);
+    }
+
     // Analytic writes stay off the redirect's critical path: a Redis failure
     // here only loses a click event, never the redirect. HEAD does not visit the
     // destination, so it is not a click.
-    if *method != Method::HEAD
-        && let Some(clicks) = &state.clicks
-    {
+    if is_scan && let Some(clicks) = &state.clicks {
         match clicks.publish(&code).await {
             Ok(()) => metrics::counter!("redixer_click_events_published_total").increment(1),
             Err(error) => {
@@ -150,6 +156,27 @@ async fn follow(
     }
 
     redirect_response(&target.target_url, &code)
+}
+
+/// If Redis cannot answer, the visitor is let through unless PostgreSQL alone
+/// already shows that the limit was reached.
+async fn scan_allowed(
+    state: &AppState,
+    code: &str,
+    max_scans: i64,
+    known_scans: i64,
+    consume: bool,
+) -> bool {
+    if let Some(scans) = &state.scans {
+        match scans.scan(code, max_scans, known_scans, consume).await {
+            Ok(allowed) => return allowed,
+            Err(error) => {
+                tracing::warn!(error = %error, code = %code, "scan limit check failed");
+            }
+        }
+    }
+    metrics::counter!("redixer_scan_limit_errors_total").increment(1);
+    known_scans < max_scans
 }
 
 /// Reads the redirect from the cache or PostgreSQL, populating the cache on a

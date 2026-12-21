@@ -17,6 +17,8 @@ fn link(version: i64, target_url: &str) -> CachedLink {
         target_url: target_url.to_owned(),
         status: LinkStatus::Active,
         expires_at: None,
+        max_scans: None,
+        known_scans: 0,
     }
 }
 
@@ -43,7 +45,7 @@ async fn an_older_version_never_replaces_a_newer_one() {
     assert_eq!(cached(&cache, &code).await, new);
 
     // Storing the same version again does not extend its life.
-    let key = format!("redixer:link:v2:{code}");
+    let key = format!("redixer:link:v3:{code}");
     let _: () = redis.expire(&key, 100).await.unwrap();
     cache.store(&code, &new).await.unwrap();
     let ttl: i64 = redis.ttl(&key).await.unwrap();
@@ -91,13 +93,13 @@ async fn entries_live_at_least_a_minute_and_at_most_the_ttl() {
         let mut link = link(1, "https://example.com/");
         link.expires_at = Some(Utc::now() + chrono::Duration::seconds(expires_in));
         cache.store(&code, &link).await.unwrap();
-        let ttl: i64 = redis.ttl(format!("redixer:link:v2:{code}")).await.unwrap();
+        let ttl: i64 = redis.ttl(format!("redixer:link:v3:{code}")).await.unwrap();
         assert!(expected.contains(&ttl), "{expires_in}: {ttl}");
     }
 }
 
 #[tokio::test]
-async fn entries_of_the_previous_format_are_ignored() {
+async fn entries_of_previous_formats_are_ignored() {
     let app = TestApp::spawn_with_redis().await;
     let code = unique_code("v1");
     app.post_json(
@@ -105,12 +107,22 @@ async fn entries_of_the_previous_format_are_ignored() {
         &serde_json::json!({ "url": "https://example.com/current", "alias": code }),
     )
     .await;
-    let v1 = r#"{"state":"link","target_url":"https://example.com/v1","expires_at":null}"#;
     let mut redis = app.redis.clone().unwrap();
-    let _: () = redis
-        .set_ex(format!("redixer:link:{code}"), v1, 60)
-        .await
-        .unwrap();
+    for (prefix, entry) in [
+        (
+            "redixer:link:",
+            r#"{"state":"link","target_url":"https://example.com/old","expires_at":null}"#,
+        ),
+        (
+            "redixer:link:v2:",
+            r#"{"state":"link","version":9,"target_url":"https://example.com/old","status":"active","expires_at":null}"#,
+        ),
+    ] {
+        let _: () = redis
+            .set_ex(format!("{prefix}{code}"), entry, 60)
+            .await
+            .unwrap();
+    }
 
     let redirect = app.get(&format!("/{code}")).await;
     assert_eq!(redirect.status, StatusCode::FOUND);

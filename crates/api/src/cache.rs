@@ -10,7 +10,7 @@ use thiserror::Error;
 
 /// The prefix changes with the format of the value, so releases never read
 /// each other's entries. Old ones expire on their own.
-const KEY_PREFIX: &str = "redixer:link:v2:";
+const KEY_PREFIX: &str = "redixer:link:v3:";
 /// Shortest life of an entry. A link about to expire must not leave the cache
 /// before a slower reader has finished writing an older version of it.
 const MIN_TTL: Duration = Duration::from_secs(60);
@@ -60,15 +60,20 @@ pub struct CachedLink {
     pub target_url: String,
     pub status: LinkStatus,
     pub expires_at: Option<DateTime<Utc>>,
+    pub max_scans: Option<i64>,
+    /// Scans in PostgreSQL when the entry was written; 0 if there is no limit.
+    pub known_scans: i64,
 }
 
-impl From<&Link> for CachedLink {
-    fn from(link: &Link) -> Self {
+impl CachedLink {
+    pub fn new(link: &Link, total_clicks: i64) -> Self {
         Self {
             version: link.version,
             target_url: link.target_url.clone(),
             status: link.status,
             expires_at: link.expires_at,
+            max_scans: link.max_scans,
+            known_scans: link.max_scans.map_or(0, |_| total_clicks),
         }
     }
 }
@@ -169,6 +174,8 @@ mod tests {
             target_url: "https://example.com".to_owned(),
             status: LinkStatus::Paused,
             expires_at: Some(Utc.with_ymd_and_hms(2030, 1, 1, 0, 0, 0).unwrap()),
+            max_scans: Some(10),
+            known_scans: 3,
         });
 
         let json = serde_json::to_value(&entry).expect("serialize");
@@ -180,6 +187,8 @@ mod tests {
                 "target_url": "https://example.com",
                 "status": "paused",
                 "expires_at": "2030-01-01T00:00:00Z",
+                "max_scans": 10,
+                "known_scans": 3,
             })
         );
         let decoded: CachedEntry = serde_json::from_value(json).expect("deserialize");

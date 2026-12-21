@@ -1,10 +1,11 @@
 # k6 benchmarks
 
-Three scenarios run against a disposable local Compose stack:
+Four scenarios run against a disposable local Compose stack:
 
 | Script | Measures |
 | --- | --- |
 | `redixer-hot-cache.js` | `GET /{code}` served from Redis (1,000 links, all cached). |
+| `redixer-hot-cache-limited.js` | The same, on links with a scan limit that is never reached. |
 | `redixer-cold-cache.js` | `GET /{code}` that misses Redis, reads PostgreSQL and fills the cache. No link is requested twice. |
 | `redixer-link-creation.js` | Authenticated `POST /api/links` with a generated code. |
 
@@ -17,14 +18,14 @@ docker build -t redixer:bench .
 benchmarks/run.sh benchmarks/results/<name> 3
 ```
 
-To compare two versions, build an image of each and run them in pairs:
+To compare versions, build an image of each and run them together, oldest first:
 
 ```bash
-benchmarks/compare.sh <image-before> <image-after> benchmarks/results/<name> 7
+benchmarks/compare.sh benchmarks/results/<name> 7 before=<image> after=<image>
 ```
 
-Every round runs both images back to back and swaps which one goes first.
-`compare.py` prints the median of the per-round differences. A **regression** is
+Every round runs the images back to back and changes which one goes first. The
+last image also runs the scenario with a scan limit. `compare.py` prints the median of the per-round differences. A **regression** is
 a median more than 10% worse, with at least 6 of 7 rounds worse, in `steady` p50
 or in `max` throughput.
 
@@ -58,4 +59,5 @@ two repeated the scenarios above. The rate limiter is covered by the integration
 tests in `crates/api/tests/links.rs`.
 
 Results: [2026-12-21 baseline](../results/2026-12-21-baseline/README.md).
-Comparison: [editable links](../results/2026-12-21-b2-editable-links/README.md).
+Comparisons: [editable links](../results/2026-12-21-b2-editable-links/README.md),
+[scan limit](../results/2026-12-21-b2-scan-limit/README.md).
