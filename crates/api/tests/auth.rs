@@ -146,14 +146,14 @@ async fn users_only_see_and_modify_their_own_links() {
     let alice_list = app.get_with_cookie("/api/links", &alice).await.json();
     let bob_list = app.get_with_cookie("/api/links", &bob).await.json();
     assert!(
-        alice_list
+        alice_list["items"]
             .as_array()
             .unwrap()
             .iter()
             .any(|l| l["code"].as_str() == Some(code.as_str()))
     );
     assert!(
-        !bob_list
+        !bob_list["items"]
             .as_array()
             .unwrap()
             .iter()

@@ -10,7 +10,8 @@ use utoipa::ToSchema;
 
 use crate::auth::CurrentUser;
 use crate::error::{ApiError, ErrorBody};
-use crate::extract::ApiJson;
+use crate::extract::{ApiJson, ApiQuery};
+use crate::listing::{ListQuery, Listing, StatusFilter};
 use crate::repository;
 use crate::state::AppState;
 
@@ -174,13 +175,29 @@ pub async fn delete_link(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Lists the current user's active (non-deleted) links, newest first.
+/// One page of links plus the total that matches the filters.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct LinkListResponse {
+    items: Vec<LinkResponse>,
+    total: i64,
+    limit: i64,
+    offset: i64,
+}
+
+/// Lists the current user's non-deleted links, newest first.
 #[utoipa::path(
     get,
     path = "/api/links",
     tags = ["links"],
+    params(
+        ("limit" = Option<i64>, Query, description = "Page size, 1-100; defaults to 20", minimum = 1, maximum = 100),
+        ("offset" = Option<i64>, Query, description = "Links to skip; defaults to 0", minimum = 0),
+        ("q" = Option<String>, Query, description = "Case-insensitive literal search in code and target URL; empty means no filter", max_length = 200),
+        ("status" = Option<StatusFilter>, Query, description = "`expired` is derived from `expires_at`"),
+    ),
     responses(
-        (status = 200, description = "Active links, newest first", body = [LinkResponse]),
+        (status = 200, description = "Page of links, newest first", body = LinkListResponse),
+        (status = 400, description = "Pagination out of bounds or invalid filter", body = ErrorBody),
         (status = 401, description = "Authentication required", body = ErrorBody),
         (status = 429, description = "Rate limit exceeded", body = ErrorBody),
         (status = 500, description = "Unexpected failure", body = ErrorBody),
@@ -189,14 +206,19 @@ pub async fn delete_link(
 pub async fn list_links(
     State(state): State<AppState>,
     user: CurrentUser,
-) -> Result<impl IntoResponse, ApiError> {
-    let links = repository::list_links(&state.pool, user.id).await?;
+    ApiQuery(query): ApiQuery<ListQuery>,
+) -> Result<Json<LinkListResponse>, ApiError> {
+    let listing = Listing::try_from(query)?;
+    let page = repository::list_links(&state.pool, user.id, &listing).await?;
 
-    let config = state.config.clone();
-    let links_response: Vec<LinkResponse> = links
-        .into_iter()
-        .map(|item| LinkResponse::from_item(&item, &config))
-        .collect();
-
-    Ok((StatusCode::OK, Json(links_response)))
+    Ok(Json(LinkListResponse {
+        items: page
+            .items
+            .iter()
+            .map(|item| LinkResponse::from_item(item, &state.config))
+            .collect(),
+        total: page.total,
+        limit: listing.limit,
+        offset: listing.offset,
+    }))
 }

@@ -10,6 +10,7 @@ use redixer_core::validation::MAX_URL_LENGTH;
 use serde::Serialize;
 use utoipa::ToSchema;
 
+use crate::listing::{DEFAULT_LIMIT, MAX_LIMIT, MAX_SEARCH_LENGTH};
 use crate::routes::stats::{DEFAULT_DAYS, MAX_DAYS};
 use crate::state::AppState;
 
@@ -33,7 +34,7 @@ pub async fn capabilities(State(state): State<AppState>) -> Json<CapabilitiesRes
             expiry_date: true,
             soft_delete: true,
             stats_daily: true,
-            list_query: false,
+            list_query: true,
             dynamic_qr: false,
             link_name: false,
             link_status: false,
@@ -51,6 +52,9 @@ pub async fn capabilities(State(state): State<AppState>) -> Json<CapabilitiesRes
             alias_max_length: MAX_ALIAS_LEN,
             stats_default_days: DEFAULT_DAYS,
             stats_max_days: MAX_DAYS,
+            list_default_limit: DEFAULT_LIMIT,
+            list_max_limit: MAX_LIMIT,
+            search_max_length: MAX_SEARCH_LENGTH,
         },
     })
 }
@@ -75,7 +79,7 @@ pub struct Features {
     pub expiry_date: bool,
     pub soft_delete: bool,
     pub stats_daily: bool,
-    /// Becomes `true` in B1b, when the listing envelope ships.
+    /// `GET /api/links` is paginated and accepts `q` and `status`.
     pub list_query: bool,
     pub dynamic_qr: bool,
     pub link_name: bool,
@@ -96,4 +100,8 @@ pub struct Limits {
     pub alias_max_length: usize,
     pub stats_default_days: u32,
     pub stats_max_days: u32,
+    pub list_default_limit: i64,
+    pub list_max_limit: i64,
+    /// Maximum length of `q`, in characters.
+    pub search_max_length: usize,
 }
