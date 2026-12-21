@@ -1,6 +1,6 @@
 use axum::Json;
 use axum::extract::{Path, State};
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use chrono::Utc;
 use serde::Serialize;
@@ -64,6 +64,7 @@ pub(crate) struct RedirectErrorBody {
 pub async fn redirect(
     State(state): State<AppState>,
     Path(code): Path<String>,
+    method: Method,
 ) -> Result<Response, RedirectError> {
     if code.contains('\0') {
         return Err(RedirectError::InvalidCode);
@@ -77,8 +78,11 @@ pub async fn redirect(
     }
 
     // Analytic writes stay off the redirect's critical path: a Redis failure
-    // here only loses a click event, never the redirect.
-    if let Some(clicks) = &state.clicks {
+    // here only loses a click event, never the redirect. HEAD does not visit the
+    // destination, so it is not a click.
+    if method != Method::HEAD
+        && let Some(clicks) = &state.clicks
+    {
         match clicks.publish(&code).await {
             Ok(()) => metrics::counter!("redixer_click_events_published_total").increment(1),
             Err(error) => {

@@ -47,6 +47,40 @@ async fn redirect_publishes_a_click_event() {
 }
 
 #[tokio::test]
+async fn head_requests_answer_like_get_without_counting_a_click() {
+    let stream = unique_code("stream");
+    let app = TestApp::spawn_with(TestOptions {
+        redis: true,
+        click_stream_key: stream.clone(),
+        ..TestOptions::default()
+    })
+    .await;
+    let code = unique_code("head");
+    app.post_json(
+        "/api/links",
+        &json!({ "url": "https://example.com/head", "alias": code }),
+    )
+    .await;
+
+    // The first request misses the cache and the second one hits it.
+    let mut connection = app.redis.clone().expect("redis should be enabled");
+    for _ in 0..2 {
+        let head = app.head(&format!("/{code}")).await;
+        assert_eq!(head.status, StatusCode::FOUND);
+        assert_eq!(head.header("location"), Some("https://example.com/head"));
+        assert_eq!(head.header("cache-control"), Some("no-store"));
+        assert!(head.body.is_empty());
+    }
+    let clicks: StreamRangeReply = connection.xrange_all(stream.as_str()).await.unwrap();
+    assert_eq!(clicks.ids.len(), 0);
+
+    let get = app.get(&format!("/{code}")).await;
+    assert_eq!(get.status, StatusCode::FOUND);
+    let clicks: StreamRangeReply = connection.xrange_all(stream.as_str()).await.unwrap();
+    assert_eq!(clicks.ids.len(), 1);
+}
+
+#[tokio::test]
 async fn returns_zeroed_stats_for_a_link_without_clicks() {
     let app = TestApp::spawn().await;
     let code = unique_code("nostats");

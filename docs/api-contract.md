@@ -124,6 +124,8 @@ Notes:
 - `GET /{code}` keeps the pre-B1 body `{ "error": "<message>" }` for 400 (NUL in
   the code), 404 and 410. B2 will add a short Spanish HTML page for
   `Accept: text/html` while keeping JSON for other clients.
+- `HEAD /{code}` answers with the same status and headers as `GET`, and is not
+  counted as a click.
 - There is no Swagger UI route. `/metrics`, `/` and `/favicon.ico` are
   operational or frontend routes and are excluded from the OpenAPI document.
 
