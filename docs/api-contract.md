@@ -122,8 +122,12 @@ Notes:
 - `GET /health` reports database and Redis status. Redis degradation never makes
   the service unhealthy because redirects fall back to PostgreSQL.
 - `GET /{code}` keeps the pre-B1 body `{ "error": "<message>" }` for 400 (NUL in
-  the code), 404 and 410. B2 will add a short Spanish HTML page for
-  `Accept: text/html` while keeping JSON for other clients.
+  the code), 404 and 410. For 404 and 410 only, a client whose `Accept` header
+  prefers `text/html`, such as a browser, gets a short page in Spanish instead.
+  `*/*` or no header means JSON. Both versions send `Vary: Accept` and
+  `Cache-Control: no-store`.
+- `HEAD /{code}` answers with the same status and headers as `GET`, and is not
+  counted as a click.
 - There is no Swagger UI route. `/metrics`, `/` and `/favicon.ico` are
   operational or frontend routes and are excluded from the OpenAPI document.
 

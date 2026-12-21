@@ -164,6 +164,17 @@ impl TestApp {
         .await
     }
 
+    pub async fn head(&self, uri: &str) -> TestResponse {
+        self.request(
+            Request::builder()
+                .method("HEAD")
+                .uri(uri)
+                .body(Body::empty())
+                .expect("failed to build HEAD request"),
+        )
+        .await
+    }
+
     /// Sends a GET with an extra header, used by rate-limit tests to isolate
     /// each test behind a distinct client key.
     pub async fn get_with_header(&self, uri: &str, name: &str, value: &str) -> TestResponse {
