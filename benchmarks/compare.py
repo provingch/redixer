@@ -21,7 +21,8 @@ METRICS = [
 
 def load(side, scenario):
     runs = [json.loads(p.read_text()) for p in (root / side).glob(f"{scenario}-*.json")]
-    return {run["round"]: run for run in runs}
+    # The pattern for "hot-cache" also matches the files of "hot-cache-limited".
+    return {run["round"]: run for run in runs if run["scenario"] == scenario}
 
 
 # Each row compares a scenario of the old image with one of the new image. The
