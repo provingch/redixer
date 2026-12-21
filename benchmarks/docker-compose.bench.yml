@@ -1,0 +1,29 @@
+# Benchmark overrides for docker-compose.prod.yml. Never use this in production.
+#
+# Everything not listed here keeps its production value, including the log
+# level, because logging every request is part of the real cost.
+services:
+  api:
+    image: redixer:bench
+    restart: "no"
+    # Nothing is published: only containers on this network reach the service.
+    ports: !reset []
+    environment:
+      # The limiter still runs, and its Redis round trip is still measured, but
+      # its bucket never empties. Every k6 request comes from one address.
+      REDIXER_RATE_LIMIT_CAPACITY: "100000000"
+      REDIXER_RATE_LIMIT_REFILL_PER_SECOND: "1000000"
+    logging: &logging
+      driver: json-file
+      options: { max-size: 20m, max-file: "2" }
+
+  worker:
+    image: redixer:bench
+    restart: "no"
+    logging: *logging
+
+  postgres:
+    restart: "no"
+
+  redis:
+    restart: "no"
