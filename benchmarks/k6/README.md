@@ -58,3 +58,4 @@ two repeated the scenarios above. The rate limiter is covered by the integration
 tests in `crates/api/tests/links.rs`.
 
 Results: [2026-12-21 baseline](../results/2026-12-21-baseline/README.md).
+Comparison: [editable links](../results/2026-12-21-b2-editable-links/README.md).
