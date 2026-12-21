@@ -105,9 +105,12 @@ and URL validation.
 | `POST` | `/api/auth/register` | — | Create an account and start a session. |
 | `POST` | `/api/auth/login` | — | Sign in with username and password. |
 | `POST` | `/api/auth/logout` | cookie | Destroy the current session. |
-| `GET` | `/api/auth/me` | cookie | Current account. |
+| `GET` | `/api/me` | cookie | Current account. |
+| `GET` | `/api/auth/me` | cookie | Legacy alias of `/api/me`. |
 | `GET` | `/api/auth/google/start` | — | Start Google OAuth (PKCE). |
 | `GET` | `/api/auth/google/callback` | — | Google OAuth callback. |
+| `GET` | `/api/capabilities` | — | Features and limits supported by this deployment. |
+| `GET` | `/api/openapi.json` | — | OpenAPI 3 document. |
 | `GET` | `/api/links` | cookie | List the current account's links. |
 | `POST` | `/api/links` | cookie | Create a short link. |
 | `GET` | `/api/links/:code` | cookie | Link details. |
@@ -119,6 +122,30 @@ and URL validation.
 hot read path; when the limiter is exceeded the API returns `429 Too Many
 Requests` with a `Retry-After` header.
 
+See the [API contract](docs/api-contract.md) for response shapes, error codes,
+and the meaning of each capability flag.
+
+### Errors and request IDs
+
+Every `4xx` or `5xx` response under `/api/*` uses the same envelope:
+
+```json
+{
+  "error": {
+    "code": "alias_taken",
+    "message": "alias is already in use"
+  }
+}
+```
+
+Match on `code`, which is stable; `message` may change. An optional `details`
+object carries extra data, such as `retry_after_seconds` on `429`. The redirect
+`GET /:code` is not part of this contract and keeps its own error body.
+
+Every `/api/*` response also carries a server-generated `x-request-id` header;
+a value sent by the client is ignored. On `5xx` responses,
+`details.request_id` matches the header, so a report can be traced in the logs.
+
 ### Accounts and sessions
 
 Register or log in once, then reuse the cookie jar for management calls:
@@ -128,7 +155,7 @@ curl -c cookies.txt -X POST http://localhost:8080/api/auth/register \
   -H 'content-type: application/json' \
   -d '{"username":"demo","password":"correct-horse-battery"}'
 
-curl -b cookies.txt http://localhost:8080/api/auth/me
+curl -b cookies.txt http://localhost:8080/api/me
 ```
 
 Sessions live in PostgreSQL and the cookie is `HttpOnly`, `SameSite=Lax`, and
