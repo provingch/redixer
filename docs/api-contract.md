@@ -62,6 +62,7 @@ Every 4xx or 5xx response under `/api/*` uses one shape:
 | Unknown path or foreign resource | 404 | `not_found` |
 | Unsupported method on a known path | 405 | `method_not_allowed` |
 | Expired link | 410 | `link_expired` |
+| Write request sent by a page on another origin | 403 | `cross_origin_request` |
 | Rate limit exceeded | 429 | `rate_limited` |
 | Missing or invalid session | 401 | `unauthorized` |
 | Wrong credentials | 401 | `invalid_credentials` |
@@ -80,6 +81,13 @@ Notes:
   has verified the address, and is never returned as JSON: the callback
   redirects with a generic `?auth_error=google` flag. A client that only knows
   an email address cannot use it to discover whether an account exists.
+- `cross_origin_request` applies to every `/api/*` request that is not `GET`,
+  `HEAD` or `OPTIONS`. It is returned when `Sec-Fetch-Site` is present and is not
+  `same-origin` or `none`, or when `Origin` is present and matches neither
+  `PUBLIC_BASE_URL` nor the request's `Host`. Clients that send neither header,
+  such as curl, are allowed. A frontend must be served from the same origin. A
+  development proxy must keep the original `Host`; in Vite that means
+  `changeOrigin: false`, because the short form of `server.proxy` changes it.
 - `invalid_credentials` is identical for an unknown username, a Google-only
   account and a wrong password: 401, same code, same message.
 - `internal_error` returns a generic message and a `request_id`; the real error

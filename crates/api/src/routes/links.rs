@@ -73,6 +73,7 @@ impl LinkResponse {
         (status = 201, description = "Link created", body = LinkResponse),
         (status = 400, description = "Invalid URL, alias or expiration", body = ErrorBody),
         (status = 401, description = "Authentication required", body = ErrorBody),
+        (status = 403, description = "Request sent by a page on another origin", body = ErrorBody),
         (status = 409, description = "Alias already in use", body = ErrorBody),
         (status = 429, description = "Rate limit exceeded", body = ErrorBody),
         (status = 500, description = "Unexpected failure", body = ErrorBody),
@@ -148,6 +149,7 @@ pub async fn get_link(
         (status = 204, description = "Link soft-deleted"),
         (status = 400, description = "Code contains a NUL character", body = ErrorBody),
         (status = 401, description = "Authentication required", body = ErrorBody),
+        (status = 403, description = "Request sent by a page on another origin", body = ErrorBody),
         (status = 404, description = "Unknown or foreign link", body = ErrorBody),
         (status = 500, description = "Unexpected failure", body = ErrorBody),
     )

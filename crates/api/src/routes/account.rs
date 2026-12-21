@@ -92,6 +92,7 @@ fn issue_session(jar: CookieJar, token: String, ttl_seconds: u64, secure: bool) 
     responses(
         (status = 201, description = "Account created and session cookie issued", body = UserResponse),
         (status = 400, description = "Invalid credentials payload", body = ErrorBody),
+        (status = 403, description = "Request sent by a page on another origin", body = ErrorBody),
         (status = 409, description = "Username already taken", body = ErrorBody),
         (status = 429, description = "Rate limit exceeded", body = ErrorBody),
         (status = 500, description = "Unexpected failure", body = ErrorBody),
@@ -129,6 +130,7 @@ pub async fn register(
         (status = 200, description = "Signed in and session cookie issued", body = UserResponse),
         (status = 400, description = "Invalid credentials payload", body = ErrorBody),
         (status = 401, description = "Invalid username or password", body = ErrorBody),
+        (status = 403, description = "Request sent by a page on another origin", body = ErrorBody),
         (status = 429, description = "Rate limit exceeded", body = ErrorBody),
         (status = 500, description = "Unexpected failure", body = ErrorBody),
     )
@@ -172,6 +174,7 @@ pub async fn login(
     tags = ["account"],
     responses(
         (status = 204, description = "Session removed"),
+        (status = 403, description = "Request sent by a page on another origin", body = ErrorBody),
         (status = 500, description = "Unexpected failure", body = ErrorBody),
     )
 )]

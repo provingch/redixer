@@ -151,6 +151,14 @@ overwrites `X-Real-IP`; exposing the API directly would let clients spoof them.
 Redirects are intentionally excluded: they are the hot read path and the cache
 already absorbs the load.
 
+### Cross-origin writes
+
+A middleware on `/api/*` rejects any request that is not `GET`, `HEAD` or
+`OPTIONS` when `Origin` or `Sec-Fetch-Site` says another origin sent it. The
+session cookie is `SameSite=Lax`, which covers most forged requests but not
+sibling subdomains or login requests. Requests without those headers do not come
+from a current browser and are allowed.
+
 ### Failure policy
 
 Redis is treated as a best-effort dependency:

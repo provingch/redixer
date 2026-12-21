@@ -58,6 +58,12 @@ pub fn router(state: AppState) -> Router {
         // its prefix. Without it the parent's default fallback answers outside
         // this layer and the response would not be enveloped.
         .fallback(api_not_found)
+        // Outside the rate limiter, so a page on another site cannot spend the
+        // visitor's allowance.
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            crate::same_origin::enforce,
+        ))
         // Applied to every response under `/api`, so extractor rejections and
         // service errors keep the error envelope.
         .layer(middleware::from_fn(crate::error::envelope_errors))
