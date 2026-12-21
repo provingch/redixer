@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Redixer</title>
-<meta name="claude:search" content="Acortador de URLs llamado Redixer con inicio de sesión. Cada usuario ve solo sus enlaces cortos, copia, pausa, vence o elimina enlaces y mira estadísticas de clicks por día, origen y dispositivo. Opciones por enlace: etiquetas, límite de clicks, UTM, código QR y exportar CSV. Diseño oscuro y claro con degradado coral a naranja, parecido a Bitly o Dub.">
+<meta name="claude:search" content="Acortador de URLs llamado Redixer con inicio de sesión. Cada usuario ve solo sus enlaces cortos, copia o elimina enlaces y mira estadísticas de clicks por día, origen y dispositivo. Opciones por enlace: etiquetas, límite de clicks, UTM, código QR y exportar CSV. Diseño oscuro y claro con degradado coral a naranja, parecido a Bitly o Dub.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="icon" type="image/svg+xml" href="/favicon.ico">
 <link rel="preconnect" href="https://fonts.googleapis.com" crossorigin>
@@ -86,7 +86,7 @@ main{max-width:980px;margin:0 auto;padding:28px 20px 80px}
 .dest{margin:3px 0;color:var(--mu);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:46ch}
 .meta{display:flex;gap:14px;font-size:12.5px;color:var(--mu)}
 .badge{font-size:12px;font-weight:600;padding:2px 9px;border-radius:99px;border:1px solid currentColor}
-.s-active{color:var(--ok)}.s-paused{color:var(--wa)}.s-expired{color:var(--er)}
+.s-active{color:var(--ok)}.s-expired{color:var(--er)}
 .clk{text-align:right}
 .clk strong{font-size:20px;font-variant-numeric:tabular-nums}
 .clk span{color:var(--mu);font-size:13px;margin-left:4px}
@@ -116,7 +116,7 @@ body{background:radial-gradient(900px 360px at 88% -140px,rgba(255,107,61,.15),t
 .hero h1{font-weight:800}
 .make h2{font-size:22px;font-weight:800;letter-spacing:-.025em}
 .tile{flex:none;width:40px;height:40px;border-radius:12px;display:grid;place-items:center;background:var(--g);color:#1A0B05}
-.tile.s-paused,.tile.s-expired{background:var(--sf2);color:var(--mu)}
+.tile.s-expired{background:var(--sf2);color:var(--mu)}
 .chip{border:1px solid var(--ln);background:var(--sf2);border-radius:99px;padding:1px 10px;font-size:12px;font-weight:600;color:var(--mu)}.chip:hover{color:var(--tx)}
 .lk{font-size:15.5px}
 #qr svg{width:100%;height:100%;display:block}
@@ -229,7 +229,7 @@ main{max-width:1040px}
     <div class="tools">
       <h2>Mis enlaces</h2><button class="btn sm" id="csv">Exportar cargados (CSV)</button>
       <input id="q" type="search" placeholder="Buscar en los enlaces cargados" aria-label="Buscar en los enlaces cargados">
-      <div class="seg" id="sg"><button data-f="all" aria-pressed="true">Todos</button><button data-f="active" aria-pressed="false">Activos</button><button data-f="paused" aria-pressed="false">Pausados</button><button data-f="expired" aria-pressed="false">Expirados</button></div>
+      <div class="seg" id="sg"><button data-f="all" aria-pressed="true">Todos</button><button data-f="active" aria-pressed="false">Activos</button><button data-f="expired" aria-pressed="false">Expirados</button></div>
     </div>
     <p class="meta" id="lc" role="status"></p>
     <div id="ls"></div>
@@ -243,7 +243,7 @@ main{max-width:1040px}
 const HOST="redixer.zapto.org",$=s=>document.querySelector(s),DAY=864e5;
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const ic=n=>`<svg class="ic"><use href="#i-${n}"/></svg>`;
-const SL={active:"Activo",paused:"Pausado",expired:"Expirado"};
+const SL={active:"Activo",expired:"Expirado"};
 const REF=["Directo","WhatsApp","Instagram","Google"],DEV=["Móvil","Escritorio","Tablet"];
 let links=[],linkTotal=0,filter="all",open=null,tt,currentUser=null;
 
@@ -313,7 +313,7 @@ function toLink(l){
     url:l.target_url,
     created:Date.parse(l.created_at),
     exp:l.expires_at?Date.parse(l.expires_at):null,
-    paused:false,tag:"",max:0,fb:"",
+    tag:"",max:0,fb:"",
     daily:Array(14).fill(0),last:l.last_clicked_at?Date.parse(l.last_clicked_at):null,
     ref:[0,0,0,0],dev:[0,0,0],
     total_clicks:l.total_clicks||0
@@ -410,7 +410,7 @@ $("#q").oninput=render;
 $("#csv").onclick=()=>dl("redixer-enlaces.csv",["codigo,destino,etiqueta,estado,clicks",...links.map(l=>[l.code,l.url,l.tag||"",SL[status(l)],total(l)].map(v=>`"${String(v).replace(/"/g,'""')}"`).join(","))].join("\n"),"text/csv");
 $("#sg").onclick=e=>{const b=e.target.closest("button");if(b){filter=b.dataset.f;render()}};
 $("#ls").onclick=e=>{const a=e.target.closest("[data-act]");if(!a)return;const c=a.closest("[data-c]").dataset.c,l=links.find(x=>x.code==c);
-  if(a.dataset.act=="tag"){$("#q").value=l.tag;render();return}if(a.dataset.act=="copy")copy(c);else if(a.dataset.act=="stats"){open=c;drawer();$("#dr").hidden=$("#veil").hidden=false;$("#dr .ib").focus()}
+  if(a.dataset.act=="tag"){$("#q").value=l.tag;render();return}if(a.dataset.act=="copy")copy(c);else if(a.dataset.act=="stats"){open=c;$("#dr").hidden=$("#veil").hidden=false;drawer().then(()=>{if(open==c)$("#dr .ib").focus()})}
   else if(a.dataset.act=="go"&&status(l)=="active"){hit(l)}};
 function hit(l){/* click counted server-side on redirect */};
 
@@ -426,19 +426,14 @@ async function drawer(){
   <div class="big"><b>${t.toLocaleString("es")}</b><span style="color:var(--mu)">clicks. Último: ${ago(stData.last_clicked_at)}</span></div>
   <div class="sec"><h4>Código QR</h4><div style="display:flex;gap:14px;align-items:center"><div id="qr" style="width:112px;height:112px;background:#fff;padding:6px;border-radius:10px"></div><button class="btn sm" data-d="qr">Descargar QR</button></div></div>
   <div class="sec"><h4>Opciones</h4><div class="ol">
-   <div><label for="de">Destino</label><div style="display:flex;gap:8px"><input id="de" value="${esc(l.url)}"><button class="btn" data-d="url">Guardar</button></div></div>
-   <div><label for="dx">Vencimiento</label><select id="dx"><option value="keep">${l.exp?left(l.exp):"Sin vencimiento"} (sin cambios)</option><option value="0">Quitar vencimiento</option><option value="1">En 1 día</option><option value="7">En 7 días</option><option value="30">En 30 días</option></select></div>
-   <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-d="copy">${ic("copy")}Copiar</button><button class="btn" data-d="pause">${l.paused?"Activar":"Pausar"}</button><button class="btn dng" data-d="del">Eliminar</button></div>
+   <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-d="copy">${ic("copy")}Copiar</button><button class="btn dng" data-d="del">Eliminar</button></div>
    <p class="err" id="de2" style="margin:0;min-height:0"></p></div></div>`;qrDraw(l)}
 function qrDraw(l){try{const q=qrcode(0,"M");q.addData(`https://${HOST}/${l.code}`);q.make();$("#qr").innerHTML=q.createSvgTag({cellSize:4,margin:0,scalable:true})}catch(e){$("#qr").textContent="QR no disponible"}}
 function dl(n,t,m){try{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([t],{type:m}));a.download=n;a.click()}catch(e){toast("No se pudo descargar")}}
 function closeDr(){open=null;$("#dr").hidden=$("#veil").hidden=true}
 $("#veil").onclick=closeDr;document.addEventListener("keydown",e=>{if(e.key=="Escape"&&open)closeDr()});
-$("#dr").onchange=e=>{if(e.target.id!="dx"||e.target.value=="keep")return;const l=links.find(x=>x.code==open),d=+e.target.value;l.exp=d?Date.now()+d*DAY:null;render();toast("Vencimiento actualizado")};
 $("#dr").onclick=async e=>{const b=e.target.closest("[data-d]");if(!b)return;const l=links.find(x=>x.code==open),k=b.dataset.d;
   if(k=="close")closeDr();else if(k=="copy")copy(l.code);
-  else if(k=="pause"){l.paused=!l.paused;render();toast(l.paused?"Enlace pausado":"Enlace activado")}
-  else if(k=="url"){let u=$("#de").value.trim();if(!/^https?:\/\//i.test(u))u="https://"+u;try{new URL(u)}catch(_){return $("#de2").textContent="Pegá una URL válida."}l.url=u;render();toast("Destino guardado")}  
   else if(k=="qr"){const q=qrcode(0,"M");q.addData(`https://${HOST}/${l.code}`);q.make();dl(`qr-${l.code}.svg`,q.createSvgTag({cellSize:10,margin:2}),"image/svg+xml")}
   else if(k=="del"){if(b.dataset.s!="1"){b.dataset.s="1";b.textContent="Confirmar eliminación";return}try{await api.remove(l.code)}catch(err){return $("#de2").textContent=err.message||"No se pudo eliminar"}links=links.filter(x=>x!=l);linkTotal--;closeDr();render();toast("Enlace eliminado")}};
 
