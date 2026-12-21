@@ -37,6 +37,7 @@ use utoipa::OpenApi;
     components(schemas(
         crate::error::ErrorBody,
         crate::error::ErrorDetail,
+        crate::listing::StatusFilter,
         crate::routes::account::CredentialsRequest,
         crate::routes::account::UserResponse,
         crate::routes::capabilities::CapabilitiesResponse,
@@ -44,6 +45,7 @@ use utoipa::OpenApi;
         crate::routes::capabilities::Limits,
         crate::routes::health::HealthResponse,
         crate::routes::links::CreateLinkRequest,
+        crate::routes::links::LinkListResponse,
         crate::routes::links::LinkResponse,
         crate::routes::redirect::RedirectErrorBody,
         crate::routes::stats::DailyClicksResponse,

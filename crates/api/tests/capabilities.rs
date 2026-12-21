@@ -21,13 +21,13 @@ async fn reports_capabilities_without_authentication() {
         "expiry_date",
         "soft_delete",
         "stats_daily",
+        "list_query",
     ] {
         assert_eq!(body["features"][flag], true, "{flag} should be supported");
     }
 
     // Planned, not implemented yet.
     for flag in [
-        "list_query",
         "dynamic_qr",
         "link_name",
         "link_status",
@@ -53,4 +53,7 @@ async fn reports_capabilities_without_authentication() {
     assert_eq!(body["limits"]["alias_max_length"], 32);
     assert_eq!(body["limits"]["stats_default_days"], 7);
     assert_eq!(body["limits"]["stats_max_days"], 90);
+    assert_eq!(body["limits"]["list_default_limit"], 20);
+    assert_eq!(body["limits"]["list_max_limit"], 100);
+    assert_eq!(body["limits"]["search_max_length"], 200);
 }

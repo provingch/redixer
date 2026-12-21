@@ -5,6 +5,7 @@ use sqlx::PgPool;
 use sqlx::Row;
 
 use crate::error::ApiError;
+use crate::listing::{Listing, StatusFilter};
 
 const GENERATED_CODE_ATTEMPTS: usize = 5;
 
@@ -244,39 +245,94 @@ pub struct LinkListItem {
     pub last_clicked_at: Option<DateTime<Utc>>,
 }
 
-/// Lists the given account's active (non-deleted) links, newest first.
-pub async fn list_links(pool: &PgPool, owner_id: i64) -> Result<Vec<LinkListItem>, sqlx::Error> {
-    let rows = sqlx::query(
+/// Filters shared by the page and the total, so both always agree.
+///
+/// `$2` is an escaped `ILIKE` pattern and `$3` selects expired (`true`) or
+/// active (`false`) links; NULL disables either filter. The expiry boundary
+/// matches the redirect: a link is expired once `expires_at <= now()`.
+macro_rules! listing_filter {
+    () => {
         r#"
-        SELECT l.id, l.code, l.target_url, l.created_at, l.expires_at, l.deleted_at,
+        l.deleted_at IS NULL
+        AND l.owner_id = $1
+        AND ($2::text IS NULL
+             OR l.code ILIKE $2 ESCAPE '\'
+             OR l.target_url ILIKE $2 ESCAPE '\')
+        AND ($3::boolean IS NULL
+             OR COALESCE(l.expires_at <= now(), FALSE) = $3)
+        "#
+    };
+}
+
+pub struct LinkPage {
+    pub items: Vec<LinkListItem>,
+    /// Links matching the filters, regardless of `limit` and `offset`.
+    pub total: i64,
+}
+
+/// Lists one page of the account's non-deleted links, newest first.
+///
+/// The total is a separate query because a window count returns no row at all
+/// when `offset` is past the end. A link created between both statements can
+/// make them differ by one, which is acceptable for a listing.
+pub async fn list_links(
+    pool: &PgPool,
+    owner_id: i64,
+    listing: &Listing,
+) -> Result<LinkPage, sqlx::Error> {
+    let expired = listing.status.map(|status| status == StatusFilter::Expired);
+
+    let total: i64 = sqlx::query_scalar(concat!(
+        "SELECT count(*) FROM links l WHERE",
+        listing_filter!()
+    ))
+    .bind(owner_id)
+    .bind(listing.search_pattern.as_deref())
+    .bind(expired)
+    .fetch_one(pool)
+    .await?;
+
+    // The page is cut before joining, so only its rows look up counters.
+    // `links.code` is COLLATE "C" and `link_stats.code` is not: without the
+    // explicit collation the join cannot use the primary key of `link_stats`
+    // and scans the whole table.
+    let rows = sqlx::query(concat!(
+        r#"
+        SELECT page.*,
                COALESCE(s.total_clicks, 0) AS total_clicks,
                s.last_clicked_at
-        FROM links l
-        LEFT JOIN link_stats s ON s.code = l.code
-        WHERE l.deleted_at IS NULL AND l.owner_id = $1
-        ORDER BY l.created_at DESC
+        FROM (
+            SELECT l.id, l.code, l.target_url, l.created_at, l.expires_at, l.deleted_at
+            FROM links l
+            WHERE
         "#,
-    )
+        listing_filter!(),
+        r#"
+            ORDER BY l.created_at DESC, l.id DESC
+            LIMIT $4 OFFSET $5
+        ) page
+        LEFT JOIN link_stats s ON s.code = page.code COLLATE "default"
+        ORDER BY page.created_at DESC, page.id DESC
+        "#
+    ))
     .bind(owner_id)
+    .bind(listing.search_pattern.as_deref())
+    .bind(expired)
+    .bind(listing.limit)
+    .bind(listing.offset)
     .fetch_all(pool)
     .await?;
 
-    let mut links = Vec::with_capacity(rows.len());
-    for row in rows {
-        links.push(LinkListItem {
-            link: Link {
-                id: row.get("id"),
-                code: row.get("code"),
-                target_url: row.get("target_url"),
-                created_at: row.get("created_at"),
-                expires_at: row.get("expires_at"),
-                deleted_at: row.get("deleted_at"),
-            },
+    let items = rows
+        .iter()
+        .map(|row| LinkListItem {
+            link: link_from_row(row),
             total_clicks: row.get("total_clicks"),
             last_clicked_at: row.get("last_clicked_at"),
-        });
-    }
-    Ok(links)
+        })
+        .collect();
+
+    Ok(LinkPage { items, total })
 }
 
 /// A local or Google account.

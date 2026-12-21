@@ -223,14 +223,15 @@ main{max-width:1040px}
       <div class="res" id="rs" hidden><code id="rc"></code><button type="button" class="btn sm" id="rb"><svg class="ic"><use href="#i-copy"/></svg>Copiar</button></div>
     </form>
     <section class="card ov" aria-label="Resumen">
-      <div class="nums"><div><b id="n1">0</b><span>Enlaces</span></div><div><b id="n2">0</b><span>Clicks totales</span></div><div><b id="n3">0</b><span>Activos</span></div></div>
+      <div class="nums"><div><b id="n1">0</b><span>Enlaces</span></div><div><b id="n2">0</b><span>Clicks (cargados)</span></div><div><b id="n3">0</b><span>Activos (cargados)</span></div></div>
       <div id="sp"></div>
     </section>
     <div class="tools">
-      <h2>Mis enlaces</h2><button class="btn sm" id="csv">Exportar CSV</button>
-      <input id="q" type="search" placeholder="Buscar por código o destino" aria-label="Buscar">
+      <h2>Mis enlaces</h2><button class="btn sm" id="csv">Exportar cargados (CSV)</button>
+      <input id="q" type="search" placeholder="Buscar en los enlaces cargados" aria-label="Buscar en los enlaces cargados">
       <div class="seg" id="sg"><button data-f="all" aria-pressed="true">Todos</button><button data-f="active" aria-pressed="false">Activos</button><button data-f="paused" aria-pressed="false">Pausados</button><button data-f="expired" aria-pressed="false">Expirados</button></div>
     </div>
+    <p class="meta" id="lc" role="status"></p>
     <div id="ls"></div>
   </main>
   <div id="veil" hidden></div>
@@ -244,7 +245,7 @@ const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",
 const ic=n=>`<svg class="ic"><use href="#i-${n}"/></svg>`;
 const SL={active:"Activo",paused:"Pausado",expired:"Expirado"};
 const REF=["Directo","WhatsApp","Instagram","Google"],DEV=["Móvil","Escritorio","Tablet"];
-let links=[],filter="all",open=null,tt,currentUser=null;
+let links=[],linkTotal=0,filter="all",open=null,tt,currentUser=null;
 
 async function request(path,options={}){
   return fetch(path,{credentials:"same-origin",...options});
@@ -276,7 +277,7 @@ const api={
     return res.ok?await res.json():null;
   },
   async load(){
-    const res=await request("/api/links");
+    const res=await request("/api/links?limit=100");
     if(!res.ok)throw new Error(`HTTP ${res.status}`);
     return await res.json();
   },
@@ -334,7 +335,8 @@ async function showApp(user){
   $("#auth").hidden=true;
   $("#app").hidden=false;
   try{
-    links=(await api.load()).map(toLink);
+    const page=await api.load();
+    links=page.items.map(toLink);linkTotal=page.total;
     render();
   }catch(err){
     toast("No se pudieron cargar los enlaces");
@@ -343,7 +345,7 @@ async function showApp(user){
 function showAuth(){
   $("#app").hidden=true;
   $("#auth").hidden=false;
-  links=[];
+  links=[];linkTotal=0;
   closeDr();
 }
 function setMode(m){mode=m;$("#t-in").setAttribute("aria-selected",m=="in");$("#t-up").setAttribute("aria-selected",m=="up");$("#sb").textContent=m=="in"?"Entrar":"Crear cuenta";$("#pw").autocomplete=m=="in"?"current-password":"new-password";$("#er").textContent=""}
@@ -385,7 +387,7 @@ $("#mf").onsubmit=async e=>{
   const d=+$("#me").value;
   try{
     const created=await api.create({url,alias:alias||undefined,expires_at:d?new Date(Date.now()+d*DAY).toISOString():null});
-    links.unshift(toLink(created));
+    links.unshift(toLink(created));linkTotal++;
     $("#rc").textContent=`${HOST}/${created.code}`;
     $("#rb").onclick=()=>copy(created.code);
     $("#rs").hidden=false;
@@ -398,7 +400,7 @@ $("#mf").onsubmit=async e=>{
 function render(){
   const act=links.filter(l=>status(l)=="active").length;
   const tot=links.reduce((a,l)=>a+(l.total_clicks||0),0);
-  $("#n1").textContent=links.length;$("#n2").textContent=tot.toLocaleString("es");$("#n3").textContent=act;$("#sp").innerHTML="";
+  $("#n1").textContent=linkTotal.toLocaleString("es");$("#lc").textContent=linkTotal?`Mostrando ${links.length} de ${linkTotal}`:"";$("#n2").textContent=tot.toLocaleString("es");$("#n3").textContent=act;$("#sp").innerHTML="";
   document.querySelectorAll("#sg button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.f==filter));
   const q=$("#q").value.trim().toLowerCase(),v=links.filter(l=>(filter=="all"||status(l)==filter)&&(!q||l.code.toLowerCase().includes(q)||l.url.toLowerCase().includes(q)||(l.tag||"").toLowerCase().includes(q)));
   $("#ls").innerHTML=!links.length?`<div class="empty">Todavía no hay enlaces. Pegá una URL arriba para crear el primero.</div>`:!v.length?`<div class="empty">Ningún enlace coincide con la búsqueda.</div>`:v.map(l=>{const s=status(l);
@@ -438,7 +440,7 @@ $("#dr").onclick=async e=>{const b=e.target.closest("[data-d]");if(!b)return;con
   else if(k=="pause"){l.paused=!l.paused;render();toast(l.paused?"Enlace pausado":"Enlace activado")}
   else if(k=="url"){let u=$("#de").value.trim();if(!/^https?:\/\//i.test(u))u="https://"+u;try{new URL(u)}catch(_){return $("#de2").textContent="Pegá una URL válida."}l.url=u;render();toast("Destino guardado")}  
   else if(k=="qr"){const q=qrcode(0,"M");q.addData(`https://${HOST}/${l.code}`);q.make();dl(`qr-${l.code}.svg`,q.createSvgTag({cellSize:10,margin:2}),"image/svg+xml")}
-  else if(k=="del"){if(b.dataset.s!="1"){b.dataset.s="1";b.textContent="Confirmar eliminación";return}try{await api.remove(l.code)}catch(err){return $("#de2").textContent=err.message||"No se pudo eliminar"}links=links.filter(x=>x!=l);closeDr();render();toast("Enlace eliminado")}};
+  else if(k=="del"){if(b.dataset.s!="1"){b.dataset.s="1";b.textContent="Confirmar eliminación";return}try{await api.remove(l.code)}catch(err){return $("#de2").textContent=err.message||"No se pudo eliminar"}links=links.filter(x=>x!=l);linkTotal--;closeDr();render();toast("Enlace eliminado")}};
 
 /* ---- inicio ---- */
 (async()=>{

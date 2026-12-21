@@ -3,6 +3,7 @@ pub mod cache;
 pub mod clicks;
 pub mod error;
 pub mod extract;
+pub mod listing;
 pub mod metrics;
 pub mod openapi;
 pub mod queue;

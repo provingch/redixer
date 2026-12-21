@@ -292,8 +292,8 @@ generated OpenAPI document.
   avoids exposing an interactive console in production.
 - **`google_login` is only environment-aware:** the flag cannot verify that the
   redirect URI is registered in Google Cloud; that operator step remains manual.
-- **No SQL changes:** B1a reuses existing queries. Pagination, new columns and
-  their `.sqlx/` entries wait for B1b after the database is confirmed.
+- **No SQL changes:** B1a reuses existing queries. Pagination waits for B1b and
+  new columns for B2 (see D1 and D4 in `docs/decisions.md`).
 
 ### What I would revisit
 
@@ -302,3 +302,30 @@ generated OpenAPI document.
 - Add a docs test that checks the capability keys in the contract table match
   the serialized `Features` struct.
 - Revisit the dummy-hash counter once login volume is measured in production.
+
+## B1b — Paginated listing (2026-12-21)
+
+`GET /api/links` returns a page with its total and accepts `q` and `status`.
+There is no schema migration.
+
+### What I learned
+
+- **Collation can disable an index:** joining a `COLLATE "C"` column with a
+  default-collation column made PostgreSQL scan all of `link_stats`. Results were
+  correct, so only `EXPLAIN` showed it.
+- **Measure before adding an index:** the slow part was the join, not the order.
+  Rewriting the query helped far more than the partial index.
+- **`LIKE` needs escaping even with bound parameters:** binding prevents SQL
+  injection, but `%` and `_` inside the value are still wildcards.
+- **NUL is valid UTF-8 but not valid PostgreSQL text:** `q=%00` would have been a
+  500 without an explicit check.
+
+### Trade-offs
+
+- **Offset pagination:** simple and enough for a dashboard, but deep pages cost
+  more, and links created while paging shift the results.
+- **Two queries:** the total and the page are not read from one snapshot.
+- **Search reads all of the owner's links:** acceptable at this size; a trigram
+  index is the next step for much larger accounts.
+- **Embedded dashboard:** it loads up to 100 links, so its search, CSV export and
+  click totals cover only those; the labels say so.

@@ -10,10 +10,11 @@ cache, analytics worker, accounts, metrics) and is deployed. B1 therefore does
 not rebuild anything: it adds the API contract, capability flags, a structured
 error envelope, the `/api/me` alias and pagination to the existing handlers.
 
-B1 does not touch the redirect path or the cache format. The additive columns
-for dynamic QR codes (`name`, `status`, `max_scans`, `updated_at`) are applied
-in B1 but stay inert and are reported as unsupported by `/api/capabilities`
-until phase B2 implements and tests them.
+B1 does not touch the redirect path, the cache format or the database schema.
+The additive columns for dynamic QR codes (`name`, `status`, `max_scans`,
+`updated_at`) were first planned as inert columns in B1. They move to B2 and
+ship with the behaviour that uses them, so no migration lands before it is
+needed. `/api/capabilities` reports those features as unsupported until then.
 
 PNG and PDF rendering are not part of the backend. The frontend draws styled
 QR codes in the browser; the backend only serves SVG.
@@ -116,10 +117,51 @@ embedded HTML frontend is updated in the same commit.
 ```
 
 Defaults: `limit` 20, maximum 100, `offset` 0. Out-of-range values return 400
-`invalid_pagination`; values are never silently clamped. Filters are `q`
-(search) and `status`. Results are ordered newest first with `id` as a stable
-tiebreaker. Pagination is implemented in B1b because it needs a migration and a
-new query.
+`invalid_pagination`; values are never silently clamped. Results are ordered
+newest first with `id` as a stable tiebreaker. Pagination is implemented in B1b
+with a new query and no schema migration.
+
+Filters:
+
+- `q` matches the code or the target URL, case-insensitively, up to 200
+  characters. An empty `q` means no filter. `\`, `%` and `_` are escaped and the
+  query uses an explicit `ESCAPE`, so they match literally.
+- `status` accepts `active` and `expired`. `expired` is derived from
+  `expires_at` and never stored. In B2, `active` will mean "active state and
+  not expired".
+
+An invalid filter returns 400 `invalid_request`.
+
+The listing uses runtime `sqlx::query` calls, so `.sqlx/` does not change.
+
+The page is cut before joining `link_stats`, and the join states its collation:
+`links.code` is `COLLATE "C"` and `link_stats.code` is not, so without it
+PostgreSQL cannot use the primary key and scans every counter.
+
+No index was added. `EXPLAIN ANALYZE` on PostgreSQL 17 with 200,000 links and
+140,000 counters, typical of five runs with a warm cache:
+
+| Query | `links_owner_created_idx` | Partial index |
+| --- | --- | --- |
+| 80 links, join without the collation | 10.8 ms | 10.4 ms |
+| 80 links, first page | 0.4 ms | 0.3 ms |
+| 10,000 links, first page | 0.3 ms | 0.3 ms |
+| 10,000 links, `offset` 5000 | 4.0 ms | 3.4 ms |
+| 10,000 links, search | 4.2 ms | 3.6 ms |
+
+A partial index on active links saves well under a millisecond, which does not
+justify a migration.
+
+Search (`q=abc`) measured separately, five runs each, server-side time:
+
+| Account | Page | Total |
+| --- | --- | --- |
+| 10,000 links in a table of 200,000 | 6–9 ms | 8–13 ms |
+| 200,000 links in one account | 69–72 ms | 68–81 ms |
+
+Search reads every link of the account, so the cost grows with the account and
+not with the table. That is acceptable for now; a trigram index (`pg_trgm`) is
+the next step if accounts reach that size.
 
 ## D5 — Capabilities are honest
 
@@ -132,12 +174,11 @@ are defined; it cannot know whether the redirect URI is registered in Google
 Cloud, so `redirect_uri_mismatch` can still happen when the flag is `true`.
 
 B1 ships `password_login`, `link_create`, `alias`, `expiry_date`,
-`soft_delete` and `stats_daily` as `true`. `list_query` becomes `true` in B1b.
+`soft_delete`, `stats_daily` and, since B1b, `list_query` as `true`.
 Everything else (dynamic QR, names, statuses, scan limits, rich analytics,
 public stats, tags, CSV import, smart routing, abuse reporting) stays `false`.
 `limits` reports the constraints the handlers actually enforce: URL length,
-alias length and the stats window. Listing limits join the object in B1b,
-together with the endpoint that enforces them.
+alias length, the stats window and, since B1b, the page size and search length.
 
 ## D6 — Reserved aliases
 
@@ -162,3 +203,21 @@ CI compiles with `SQLX_OFFLINE=true` and reads `.sqlx/`. Whenever a `query!`
 macro changes, the cache is regenerated with `cargo sqlx prepare --workspace`
 against a migrated database and committed. Runtime `sqlx::query` calls do not
 need the cache.
+
+## D8 — Phase numbering
+
+| Phase | Scope |
+| --- | --- |
+| B1 | API contract and listing |
+| B2 | Dynamic QR codes |
+| B3 | Rich analytics and public stats |
+| B4 | Tags, campaigns and CSV import |
+| B5 | Smart routing |
+| B6 | Abuse reporting and polish |
+
+The contract previously placed smart routing in B4 and abuse reporting in B5.
+Campaigns belong to B4 but have no capability flag yet: a flag is defined when
+the behaviour is designed.
+
+These phases are separate from the numbered phases (1–6) of the original
+backend in `docs/architecture.md` and the README.

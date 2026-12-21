@@ -1,5 +1,5 @@
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use chrono::{DateTime, Utc};
@@ -10,7 +10,8 @@ use utoipa::ToSchema;
 
 use crate::auth::CurrentUser;
 use crate::error::{ApiError, ErrorBody};
-use crate::extract::ApiJson;
+use crate::extract::{ApiJson, ApiQuery, LinkCode};
+use crate::listing::{ListQuery, Listing, StatusFilter};
 use crate::repository;
 use crate::state::AppState;
 
@@ -114,6 +115,7 @@ pub async fn create_link(
     params(("code" = String, Path, description = "Short code or custom alias")),
     responses(
         (status = 200, description = "Link detail with QR URL and click counters", body = LinkResponse),
+        (status = 400, description = "Code contains a NUL character", body = ErrorBody),
         (status = 401, description = "Authentication required", body = ErrorBody),
         (status = 404, description = "Unknown or foreign link", body = ErrorBody),
         (status = 410, description = "Link has expired", body = ErrorBody),
@@ -123,7 +125,7 @@ pub async fn create_link(
 pub async fn get_link(
     State(state): State<AppState>,
     user: CurrentUser,
-    Path(code): Path<String>,
+    LinkCode(code): LinkCode,
 ) -> Result<Json<LinkResponse>, ApiError> {
     let link = repository::find_link(&state.pool, user.id, &code)
         .await?
@@ -144,6 +146,7 @@ pub async fn get_link(
     params(("code" = String, Path, description = "Short code or custom alias")),
     responses(
         (status = 204, description = "Link soft-deleted"),
+        (status = 400, description = "Code contains a NUL character", body = ErrorBody),
         (status = 401, description = "Authentication required", body = ErrorBody),
         (status = 404, description = "Unknown or foreign link", body = ErrorBody),
         (status = 500, description = "Unexpected failure", body = ErrorBody),
@@ -152,7 +155,7 @@ pub async fn get_link(
 pub async fn delete_link(
     State(state): State<AppState>,
     user: CurrentUser,
-    Path(code): Path<String>,
+    LinkCode(code): LinkCode,
 ) -> Result<StatusCode, ApiError> {
     if !repository::soft_delete(&state.pool, user.id, &code).await? {
         return Err(ApiError::NotFound);
@@ -174,13 +177,29 @@ pub async fn delete_link(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Lists the current user's active (non-deleted) links, newest first.
+/// One page of links plus the total that matches the filters.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct LinkListResponse {
+    items: Vec<LinkResponse>,
+    total: i64,
+    limit: i64,
+    offset: i64,
+}
+
+/// Lists the current user's non-deleted links, newest first.
 #[utoipa::path(
     get,
     path = "/api/links",
     tags = ["links"],
+    params(
+        ("limit" = Option<i64>, Query, description = "Page size, 1-100; defaults to 20", minimum = 1, maximum = 100),
+        ("offset" = Option<i64>, Query, description = "Links to skip; defaults to 0", minimum = 0),
+        ("q" = Option<String>, Query, description = "Case-insensitive literal search in code and target URL; empty means no filter", max_length = 200),
+        ("status" = Option<StatusFilter>, Query, description = "`expired` is derived from `expires_at`"),
+    ),
     responses(
-        (status = 200, description = "Active links, newest first", body = [LinkResponse]),
+        (status = 200, description = "Page of links, newest first", body = LinkListResponse),
+        (status = 400, description = "Pagination out of bounds or invalid filter", body = ErrorBody),
         (status = 401, description = "Authentication required", body = ErrorBody),
         (status = 429, description = "Rate limit exceeded", body = ErrorBody),
         (status = 500, description = "Unexpected failure", body = ErrorBody),
@@ -189,14 +208,19 @@ pub async fn delete_link(
 pub async fn list_links(
     State(state): State<AppState>,
     user: CurrentUser,
-) -> Result<impl IntoResponse, ApiError> {
-    let links = repository::list_links(&state.pool, user.id).await?;
+    ApiQuery(query): ApiQuery<ListQuery>,
+) -> Result<Json<LinkListResponse>, ApiError> {
+    let listing = Listing::try_from(query)?;
+    let page = repository::list_links(&state.pool, user.id, &listing).await?;
 
-    let config = state.config.clone();
-    let links_response: Vec<LinkResponse> = links
-        .into_iter()
-        .map(|item| LinkResponse::from_item(&item, &config))
-        .collect();
-
-    Ok((StatusCode::OK, Json(links_response)))
+    Ok(Json(LinkListResponse {
+        items: page
+            .items
+            .iter()
+            .map(|item| LinkResponse::from_item(item, &state.config))
+            .collect(),
+        total: page.total,
+        limit: listing.limit,
+        offset: listing.offset,
+    }))
 }

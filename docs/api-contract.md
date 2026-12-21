@@ -1,6 +1,6 @@
 # API contract
 
-Status: B1a. This document describes the client-facing HTTP surface. The
+Status: B1b. This document describes the client-facing HTTP surface. The
 OpenAPI document served at `GET /api/openapi.json` is the machine-readable
 version of the same contract and is generated from the annotated handlers.
 
@@ -11,7 +11,7 @@ SVG QR endpoint.
 
 `GET /{code}` is the redirect path, not an API route. It keeps its own response
 format and is excluded from the error rules below, but it is present in the
-OpenAPI document so clients can discover the 302/404/410 behaviour.
+OpenAPI document so clients can discover the 302/400/404/410 behaviour.
 
 ## Errors
 
@@ -71,8 +71,11 @@ Notes:
 
 - `invalid_request` also covers payloads rejected before the handler runs
   (for example an unparseable body or the 413 payload limit).
-- `invalid_pagination` is enforced once listing pagination ships in B1b; it is
-  already reserved by this contract.
+- NUL (`\u0000` in JSON, `%00` in a URL) is never accepted in text that is stored
+  or searched. It returns `invalid_request` in `username`, `q` and `{code}`,
+  `invalid_alias_characters` in `alias`, and `invalid_url` in the host of `url`;
+  elsewhere in `url` it is stored percent-encoded. Passwords may contain it.
+- `invalid_pagination` only covers `limit` and `offset` of `GET /api/links`.
 - `email_linked` is only produced inside the Google sign-in flow, after Google
   has verified the address, and is never returned as JSON: the callback
   redirects with a generic `?auth_error=google` flag. A client that only knows
@@ -99,7 +102,7 @@ under `/api`.
 | `GET` | `/api/capabilities` | no | 200 `CapabilitiesResponse` |
 | `GET` | `/api/openapi.json` | no | 200 OpenAPI 3 document |
 | `POST` | `/api/links` | yes | 201 `LinkResponse` |
-| `GET` | `/api/links` | yes | 200 array of `LinkResponse` in B1a |
+| `GET` | `/api/links` | yes | 200 `LinkListResponse`; see [Listing](#listing) |
 | `GET` | `/api/links/{code}` | yes | 200 `LinkResponse` with `qr_url` and real counters |
 | `DELETE` | `/api/links/{code}` | yes | 204; soft delete |
 | `GET` | `/api/links/{code}/stats` | yes | 200 `StatsResponse` |
@@ -113,20 +116,19 @@ Notes:
   The backend does not add PNG or PDF handlers; the styled QR is rendered by the
   frontend.
 - `GET /api/links/{code}/stats` accepts `days` between 1 and 90 and defaults to
-  7. Values outside the range return 400; the stable code `invalid_pagination`
-  is reserved for B1b even though B1a currently returns `invalid_request`.
+  7. An invalid value returns 400 `invalid_request`. `invalid_pagination` only
+  applies to `limit` and `offset` in the listing.
 - `GET /health` reports database and Redis status. Redis degradation never makes
   the service unhealthy because redirects fall back to PostgreSQL.
-- `GET /{code}` keeps the pre-B1 body `{ "error": "<message>" }` for 404 and
-  410. B2 will add a short Spanish HTML page for `Accept: text/html` while
-  keeping JSON for other clients.
+- `GET /{code}` keeps the pre-B1 body `{ "error": "<message>" }` for 400 (NUL in
+  the code), 404 and 410. B2 will add a short Spanish HTML page for
+  `Accept: text/html` while keeping JSON for other clients.
 - There is no Swagger UI route. `/metrics`, `/` and `/favicon.ico` are
   operational or frontend routes and are excluded from the OpenAPI document.
 
 ## Listing
 
-`GET /api/links` currently returns a plain array of `LinkResponse`, newest
-first. B1b changes the shape to:
+`GET /api/links` returns one page of `LinkResponse` items, newest first:
 
 ```json
 { "items": [], "total": 0, "limit": 20, "offset": 0 }
@@ -134,8 +136,23 @@ first. B1b changes the shape to:
 
 `limit` defaults to 20 and is capped at 100; `offset` defaults to 0. Values
 outside their bounds return 400 `invalid_pagination`; they are never silently
-clamped. Optional filters are `q` (search) and `status`. Results are ordered
-newest first with `id` as a stable tiebreaker.
+clamped. A value that is not an integer returns 400 `invalid_request`. Results
+are ordered newest first with `id` as a stable tiebreaker.
+
+`total` counts every link that matches the filters, regardless of the page, and
+stays correct when `offset` is past the end. Before B1b this endpoint returned a
+plain array.
+
+Optional filters:
+
+- `q` searches the code and the target URL, ignoring case. It accepts up to 200
+  characters; `\`, `%` and `_` match literally, and an empty value means no
+  filter. NUL characters are rejected.
+- `status` is `active` or `expired`. `expired` is derived from `expires_at`; it
+  is not a stored state. In B2, `active` will mean "active state and not
+  expired".
+
+An invalid filter returns 400 `invalid_request`.
 
 ## Capabilities
 
@@ -154,7 +171,7 @@ a dependency is down.
     "expiry_date": true,
     "soft_delete": true,
     "stats_daily": true,
-    "list_query": false,
+    "list_query": true,
     "dynamic_qr": false,
     "link_name": false,
     "link_status": false,
@@ -171,7 +188,10 @@ a dependency is down.
     "alias_min_length": 3,
     "alias_max_length": 32,
     "stats_default_days": 7,
-    "stats_max_days": 90
+    "stats_max_days": 90,
+    "list_default_limit": 20,
+    "list_max_limit": 100,
+    "search_max_length": 200
   }
 }
 ```
@@ -189,7 +209,7 @@ this object as a contract and should hide actions whose flag is `false`.
 | `expiry_date` | Links accept a future expiration timestamp. | B1a, active |
 | `soft_delete` | `DELETE` hides a link without reusing its code. | B1a, active |
 | `stats_daily` | Daily click series are available through `/stats`. | B1a, active |
-| `list_query` | Listing uses the paginated/filterable envelope. | B1b |
+| `list_query` | Listing uses the paginated/filterable envelope. | B1b, active |
 | `dynamic_qr` | QR target can be changed without changing the short code. | B2 |
 | `link_name` | Links have an editable display name. | B2 |
 | `link_status` | Links have an active/paused state. | B2 |
@@ -198,14 +218,16 @@ this object as a contract and should hide actions whose flag is `false`.
 | `public_stats` | Public shareable statistics page. | Planned, B3 |
 | `tags` | Links can be grouped with tags. | Planned, B4 |
 | `csv_import` | Bulk link import from CSV. | Planned, B4 |
-| `smart_routing` | Rules that choose the redirect target. | Planned, B4 |
-| `abuse_reporting` | Users can report a link as abusive. | Planned, B5 |
+| `smart_routing` | Rules that choose the redirect target. | Planned, B5 |
+| `abuse_reporting` | Users can report a link as abusive. | Planned, B6 |
+
+Campaigns are also planned for B4. They have no flag until their behaviour is
+defined.
 
 `google_login` only checks that the client id, client secret and redirect URL
 environment variables are non-empty. It cannot know whether the redirect URI is
 registered in Google Cloud; a mismatch there still produces
-`redirect_uri_mismatch` even when the flag is `true`. B1a adds listing limits
-to `limits` only when B1b enforces them.
+`redirect_uri_mismatch` even when the flag is `true`.
 
 ## OpenAPI
 
