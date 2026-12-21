@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use anyhow::Context;
-use redixer_core::Config;
-use redixer_worker::{MIGRATOR, Worker, WorkerOptions};
+use redixer_core::{Config, migrations};
+use redixer_worker::{Worker, WorkerOptions};
 use sqlx::postgres::PgPoolOptions;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::layer::SubscriberExt;
@@ -24,8 +24,7 @@ async fn main() -> anyhow::Result<()> {
         .context("failed to connect to postgres")?;
 
     // The worker can start before the API has migrated a fresh database.
-    MIGRATOR
-        .run(&pool)
+    migrations::migrate(&pool)
         .await
         .context("failed to run database migrations")?;
 

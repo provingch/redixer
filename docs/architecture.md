@@ -297,7 +297,9 @@ contain credentials.
 Migrations are embedded with `sqlx::migrate!` and run at API and worker startup.
 Both processes use the same embedded set, and sqlx's migration lock makes a
 concurrent first start safe. That keeps the MVP easy to run and makes test setup
-deterministic.
+deterministic. A database migrated by a newer release is accepted with a warning,
+so rolling back the binaries does not require reverting the schema; see the
+[deployment runbook](deployment.md).
 
 ## Compile-time SQL
 

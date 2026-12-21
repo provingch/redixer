@@ -5,7 +5,8 @@ use chrono::{Duration, Utc};
 use redis::aio::ConnectionManager;
 use redis::streams::StreamPendingReply;
 use redixer_core::events::CLICK_EVENT_FIELD;
-use redixer_worker::{MIGRATOR, Worker, WorkerOptions, repository};
+use redixer_core::migrations::migrate;
+use redixer_worker::{Worker, WorkerOptions, repository};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use testcontainers_modules::postgres::Postgres;
@@ -71,7 +72,7 @@ impl Services {
             .connect(&database_url)
             .await
             .expect("failed to connect to test postgres");
-        MIGRATOR.run(&pool).await.expect("failed to run migrations");
+        migrate(&pool).await.expect("failed to run migrations");
 
         Self {
             pool,

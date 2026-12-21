@@ -9,7 +9,9 @@ license.workspace = true
 chrono.workspace = true
 figment.workspace = true
 serde.workspace = true
+sqlx.workspace = true
 thiserror.workspace = true
+tracing.workspace = true
 url.workspace = true
 
 [dev-dependencies]

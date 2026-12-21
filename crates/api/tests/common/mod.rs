@@ -115,8 +115,7 @@ impl TestApp {
             .await
             .expect("failed to connect to test postgres");
 
-        redixer_api::MIGRATOR
-            .run(&pool)
+        redixer_core::migrations::migrate(&pool)
             .await
             .expect("failed to run migrations");
 
