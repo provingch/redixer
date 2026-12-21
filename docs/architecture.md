@@ -52,7 +52,11 @@ PostgreSQL analytics write.
 | `target_url` | `TEXT` | Validated `http`/`https` URL, at most 2048 characters. |
 | `created_at` | `TIMESTAMPTZ` | Defaults to `now()`. |
 | `expires_at` | `TIMESTAMPTZ` | Optional. Expired links return `410 Gone`. |
-| `deleted_at` | `TIMESTAMPTZ` | Soft-delete marker; `NULL` means active. |
+| `deleted_at` | `TIMESTAMPTZ` | Soft-delete marker; `NULL` means not deleted. |
+| `name` | `TEXT` | Optional display name, 1 to 100 characters. |
+| `status` | `TEXT` | `active` or `paused`; defaults to `active`. |
+| `updated_at` | `TIMESTAMPTZ` | Last edit; equal to `created_at` until then. |
+| `version` | `BIGINT` | Grows with every edit; orders cache writes. |
 
 Analytics tables (Phase 3):
 
