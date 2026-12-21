@@ -28,8 +28,8 @@ GET /:code
   client -> api -> Redis GET (hit) ---------------------> XADD click -> 302
                  -> miss -> PostgreSQL
                     -> 404 if absent
-                    -> 410 if expired
-                    -> Redis SET NX with TTL
+                    -> 410 if paused or expired
+                    -> Redis SET with TTL unless newer
                  -> XADD click event -> 302 Found + Location
                                        + Cache-Control: no-store
 
@@ -118,25 +118,33 @@ We return `302 Found` and `Cache-Control: no-store`.
 
 ### Redirect cache
 
-Each code is cached under `redixer:link:{code}` as a small JSON value with two
+Each code is cached under `redixer:link:v2:{code}` as a small JSON value with two
 states:
 
 ```json
-{ "state": "link", "target_url": "https://example.com", "expires_at": null }
+{ "state": "link", "version": 3, "target_url": "https://example.com", "status": "active", "expires_at": null }
 { "state": "deleted" }
 ```
 
-The redirect path reads Redis first. On a miss it queries PostgreSQL, then writes
-the entry with `SET ... EX <ttl> NX`. The TTL is the smaller of
-`REDIXER_CACHE_TTL_SECONDS` and the time left before the link expires, so an
-expired link never survives in the cache past its deadline. Cache errors are
-logged and the request continues against PostgreSQL.
+The prefix names the format. A release that changes the format changes the
+prefix, so it never reads entries written by another one.
 
-`NX` is deliberate. A delete writes a tombstone, and a delayed cache fill from an
-older database read must not overwrite it. The tombstone lasts five minutes,
-which is enough to cover the read/fill window while keeping deleted keys bounded.
-If the tombstone write itself fails, the stale redirect may survive until its
-normal TTL; the database remains correct and a warning is logged.
+The redirect path reads Redis first. On a miss it queries PostgreSQL and stores
+the result; an edit stores the new version directly. The TTL is
+`REDIXER_CACHE_TTL_SECONDS`, or the time left before the link expires if that is
+shorter, but at least one minute. The redirect always checks the state and the
+expiry date itself. Cache errors are logged and the request continues against
+PostgreSQL.
+
+A small Lua script does every write. It keeps the current entry if it is a
+tombstone or has the same or a newer version, so a slow reader cannot bring back
+a destination that was edited or deleted meanwhile. The version comes from the
+row and grows with every edit. A delete writes a tombstone that lasts five
+minutes, which is enough to cover the read/fill window while keeping deleted keys
+bounded.
+
+If the cache write after an edit or a delete fails, the request still succeeds:
+the database is correct, but the previous redirect may survive until its TTL.
 
 ### Rate limiting
 

@@ -3,11 +3,12 @@ use axum::extract::{Path, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use chrono::Utc;
+use redixer_core::LinkStatus;
 use serde::Serialize;
 use utoipa::ToSchema;
 
-use crate::cache::CachedEntry;
-use crate::repository::{self, RedirectTarget};
+use crate::cache::{CachedEntry, CachedLink};
+use crate::repository;
 use crate::routes::link_page;
 use crate::state::AppState;
 
@@ -20,7 +21,9 @@ pub enum RedirectError {
     /// The code contains NUL, which PostgreSQL text cannot represent.
     InvalidCode,
     NotFound,
-    Gone,
+    /// The owner paused the link.
+    Unavailable,
+    Expired,
     Internal,
 }
 
@@ -41,7 +44,13 @@ impl RedirectError {
                 "link not found",
                 Some(link_page::NOT_FOUND),
             ),
-            Self::Gone => (StatusCode::GONE, "link has expired", Some(link_page::GONE)),
+            // The owner's reason is not disclosed.
+            Self::Unavailable => (
+                StatusCode::GONE,
+                "link is not available",
+                Some(link_page::GONE),
+            ),
+            Self::Expired => (StatusCode::GONE, "link has expired", Some(link_page::GONE)),
             Self::Internal => (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "internal server error",
@@ -84,7 +93,7 @@ pub(crate) struct RedirectErrorBody {
             (RedirectErrorBody = "application/json"),
             (String = "text/html"),
         )),
-        (status = 410, description = "Link has expired; an HTML page if `Accept` prefers `text/html`", content(
+        (status = 410, description = "Link is paused or has expired; an HTML page if `Accept` prefers `text/html`", content(
             (RedirectErrorBody = "application/json"),
             (String = "text/html"),
         )),
@@ -112,9 +121,13 @@ async fn follow(
 
     let target = resolve_target(state, &code).await?;
 
+    if target.status == LinkStatus::Paused {
+        metrics::counter!("redixer_redirect_paused_total").increment(1);
+        return Err(RedirectError::Unavailable);
+    }
     if is_expired(target.expires_at) {
         metrics::counter!("redixer_redirect_expired_total").increment(1);
-        return Err(RedirectError::Gone);
+        return Err(RedirectError::Expired);
     }
 
     // Analytic writes stay off the redirect's critical path: a Redis failure
@@ -140,19 +153,13 @@ async fn follow(
 }
 
 /// Reads the redirect from the cache or PostgreSQL, populating the cache on a
-/// miss. Expiration is checked by the caller so both paths behave the same.
-async fn resolve_target(state: &AppState, code: &str) -> Result<RedirectTarget, RedirectError> {
+/// miss. Status and expiration are checked by the caller so both paths behave the same.
+async fn resolve_target(state: &AppState, code: &str) -> Result<CachedLink, RedirectError> {
     if let Some(cache) = &state.cache {
         match cache.get(code).await {
-            Ok(Some(CachedEntry::Link {
-                target_url,
-                expires_at,
-            })) => {
+            Ok(Some(CachedEntry::Link(link))) => {
                 metrics::counter!("redixer_redirect_cache_hits_total").increment(1);
-                return Ok(RedirectTarget {
-                    target_url,
-                    expires_at,
-                });
+                return Ok(link);
             }
             Ok(Some(CachedEntry::Deleted)) => {
                 metrics::counter!("redixer_redirect_not_found_total").increment(1);
@@ -178,7 +185,7 @@ async fn resolve_target(state: &AppState, code: &str) -> Result<RedirectTarget, 
     };
 
     if let Some(cache) = &state.cache
-        && let Err(error) = cache.set(code, &target.target_url, target.expires_at).await
+        && let Err(error) = cache.store(code, &target).await
     {
         // The redirect already has everything it needs; a cache failure only
         // costs the next request another database read.

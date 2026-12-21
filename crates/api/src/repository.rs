@@ -1,9 +1,10 @@
 use chrono::{DateTime, NaiveDate, Utc};
-use redixer_core::Link;
 use redixer_core::short_code::{encode_base62, is_reserved_alias};
+use redixer_core::{Link, LinkStatus};
 use sqlx::PgPool;
 use sqlx::Row;
 
+use crate::cache::CachedLink;
 use crate::error::ApiError;
 use crate::listing::{Listing, StatusFilter};
 
@@ -114,27 +115,24 @@ pub async fn find_link(
     Ok(row.as_ref().map(link_from_row))
 }
 
-#[derive(Debug)]
-pub struct RedirectTarget {
-    pub target_url: String,
-    pub expires_at: Option<DateTime<Utc>>,
-}
-
-pub async fn find_redirect(
-    pool: &PgPool,
-    code: &str,
-) -> Result<Option<RedirectTarget>, sqlx::Error> {
-    sqlx::query_as!(
-        RedirectTarget,
+pub async fn find_redirect(pool: &PgPool, code: &str) -> Result<Option<CachedLink>, sqlx::Error> {
+    let row = sqlx::query(
         r#"
-        SELECT target_url, expires_at
+        SELECT version, target_url, status, expires_at
         FROM links
         WHERE code = $1 AND deleted_at IS NULL
         "#,
-        code,
     )
+    .bind(code)
     .fetch_optional(pool)
-    .await
+    .await?;
+
+    Ok(row.map(|row| CachedLink {
+        version: row.get("version"),
+        target_url: row.get("target_url"),
+        status: LinkStatus::from_stored(row.get("status")),
+        expires_at: row.get("expires_at"),
+    }))
 }
 
 /// Returns `true` when an active link owned by `owner_id` was deleted.
