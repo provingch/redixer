@@ -13,7 +13,7 @@
 //! The QR version is chosen automatically from the shortest version that fits
 //! the encoded URL.
 
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use qrencode::QrCode;
@@ -23,6 +23,7 @@ use thiserror::Error;
 
 use crate::auth::CurrentUser;
 use crate::error::ApiError;
+use crate::extract::LinkCode;
 use crate::repository;
 use crate::state::AppState;
 
@@ -99,6 +100,7 @@ fn generate_qr_svg(data: &str) -> Result<String, QrError> {
     params(("code" = String, Path, description = "Short code or custom alias")),
     responses(
         (status = 200, description = "SVG QR code", content_type = "image/svg+xml", body = String),
+        (status = 400, description = "Code contains a NUL character", body = crate::error::ErrorBody),
         (status = 401, description = "Authentication required", body = crate::error::ErrorBody),
         (status = 404, description = "Unknown or foreign link", body = crate::error::ErrorBody),
         (status = 410, description = "Link has expired", body = crate::error::ErrorBody),
@@ -108,7 +110,7 @@ fn generate_qr_svg(data: &str) -> Result<String, QrError> {
 pub async fn qr_code(
     State(state): State<AppState>,
     user: CurrentUser,
-    Path(code): Path<String>,
+    LinkCode(code): LinkCode,
 ) -> Result<impl IntoResponse, ApiError> {
     let target = resolve_link(&state, user.id, &code).await?;
 

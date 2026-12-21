@@ -1,5 +1,5 @@
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use chrono::{DateTime, Utc};
@@ -10,7 +10,7 @@ use utoipa::ToSchema;
 
 use crate::auth::CurrentUser;
 use crate::error::{ApiError, ErrorBody};
-use crate::extract::{ApiJson, ApiQuery};
+use crate::extract::{ApiJson, ApiQuery, LinkCode};
 use crate::listing::{ListQuery, Listing, StatusFilter};
 use crate::repository;
 use crate::state::AppState;
@@ -115,6 +115,7 @@ pub async fn create_link(
     params(("code" = String, Path, description = "Short code or custom alias")),
     responses(
         (status = 200, description = "Link detail with QR URL and click counters", body = LinkResponse),
+        (status = 400, description = "Code contains a NUL character", body = ErrorBody),
         (status = 401, description = "Authentication required", body = ErrorBody),
         (status = 404, description = "Unknown or foreign link", body = ErrorBody),
         (status = 410, description = "Link has expired", body = ErrorBody),
@@ -124,7 +125,7 @@ pub async fn create_link(
 pub async fn get_link(
     State(state): State<AppState>,
     user: CurrentUser,
-    Path(code): Path<String>,
+    LinkCode(code): LinkCode,
 ) -> Result<Json<LinkResponse>, ApiError> {
     let link = repository::find_link(&state.pool, user.id, &code)
         .await?
@@ -145,6 +146,7 @@ pub async fn get_link(
     params(("code" = String, Path, description = "Short code or custom alias")),
     responses(
         (status = 204, description = "Link soft-deleted"),
+        (status = 400, description = "Code contains a NUL character", body = ErrorBody),
         (status = 401, description = "Authentication required", body = ErrorBody),
         (status = 404, description = "Unknown or foreign link", body = ErrorBody),
         (status = 500, description = "Unexpected failure", body = ErrorBody),
@@ -153,7 +155,7 @@ pub async fn get_link(
 pub async fn delete_link(
     State(state): State<AppState>,
     user: CurrentUser,
-    Path(code): Path<String>,
+    LinkCode(code): LinkCode,
 ) -> Result<StatusCode, ApiError> {
     if !repository::soft_delete(&state.pool, user.id, &code).await? {
         return Err(ApiError::NotFound);

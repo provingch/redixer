@@ -11,7 +11,7 @@ SVG QR endpoint.
 
 `GET /{code}` is the redirect path, not an API route. It keeps its own response
 format and is excluded from the error rules below, but it is present in the
-OpenAPI document so clients can discover the 302/404/410 behaviour.
+OpenAPI document so clients can discover the 302/400/404/410 behaviour.
 
 ## Errors
 
@@ -71,6 +71,10 @@ Notes:
 
 - `invalid_request` also covers payloads rejected before the handler runs
   (for example an unparseable body or the 413 payload limit).
+- NUL (`\u0000` in JSON, `%00` in a URL) is never accepted in text that is stored
+  or searched. It returns `invalid_request` in `username`, `q` and `{code}`,
+  `invalid_alias_characters` in `alias`, and `invalid_url` in the host of `url`;
+  elsewhere in `url` it is stored percent-encoded. Passwords may contain it.
 - `invalid_pagination` only covers `limit` and `offset` of `GET /api/links`.
 - `email_linked` is only produced inside the Google sign-in flow, after Google
   has verified the address, and is never returned as JSON: the callback
@@ -116,9 +120,9 @@ Notes:
   applies to `limit` and `offset` in the listing.
 - `GET /health` reports database and Redis status. Redis degradation never makes
   the service unhealthy because redirects fall back to PostgreSQL.
-- `GET /{code}` keeps the pre-B1 body `{ "error": "<message>" }` for 404 and
-  410. B2 will add a short Spanish HTML page for `Accept: text/html` while
-  keeping JSON for other clients.
+- `GET /{code}` keeps the pre-B1 body `{ "error": "<message>" }` for 400 (NUL in
+  the code), 404 and 410. B2 will add a short Spanish HTML page for
+  `Accept: text/html` while keeping JSON for other clients.
 - There is no Swagger UI route. `/metrics`, `/` and `/favicon.ico` are
   operational or frontend routes and are excluded from the OpenAPI document.
 

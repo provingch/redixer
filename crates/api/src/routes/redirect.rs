@@ -16,6 +16,8 @@ use crate::state::AppState;
 /// shape (`{ "error": "<message>" }`) and never uses the `/api` envelope.
 #[derive(Debug)]
 pub enum RedirectError {
+    /// The code contains NUL, which PostgreSQL text cannot represent.
+    InvalidCode,
     NotFound,
     Gone,
     Internal,
@@ -31,6 +33,7 @@ impl From<sqlx::Error> for RedirectError {
 impl IntoResponse for RedirectError {
     fn into_response(self) -> Response {
         let (status, message) = match self {
+            Self::InvalidCode => (StatusCode::BAD_REQUEST, "invalid link code"),
             Self::NotFound => (StatusCode::NOT_FOUND, "link not found"),
             Self::Gone => (StatusCode::GONE, "link has expired"),
             Self::Internal => (StatusCode::INTERNAL_SERVER_ERROR, "internal server error"),
@@ -52,6 +55,7 @@ pub(crate) struct RedirectErrorBody {
     params(("code" = String, Path, description = "Short code or custom alias")),
     responses(
         (status = 302, description = "Redirect to the stored target URL; Location header is set"),
+        (status = 400, description = "Code contains a NUL character", body = RedirectErrorBody),
         (status = 404, description = "Link not found", body = RedirectErrorBody),
         (status = 410, description = "Link has expired", body = RedirectErrorBody),
         (status = 500, description = "Unexpected failure", body = RedirectErrorBody),
@@ -61,6 +65,10 @@ pub async fn redirect(
     State(state): State<AppState>,
     Path(code): Path<String>,
 ) -> Result<Response, RedirectError> {
+    if code.contains('\0') {
+        return Err(RedirectError::InvalidCode);
+    }
+
     let target = resolve_target(&state, &code).await?;
 
     if is_expired(target.expires_at) {

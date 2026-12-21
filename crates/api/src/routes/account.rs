@@ -18,7 +18,7 @@ use utoipa::ToSchema;
 
 use crate::auth::{self, CurrentUser, OAUTH_COOKIE, SESSION_COOKIE, random_token, sha256_base64};
 use crate::error::{ApiError, ErrorBody};
-use crate::extract::{ApiJson, ApiQuery};
+use crate::extract::{ApiJson, ApiQuery, reject_nul};
 use crate::repository;
 use crate::state::AppState;
 
@@ -138,6 +138,9 @@ pub async fn login(
     jar: CookieJar,
     ApiJson(payload): ApiJson<CredentialsRequest>,
 ) -> Result<Response, ApiError> {
+    // Registration restricts usernames further; login only needs a safe lookup.
+    reject_nul("username", &payload.username)?;
+
     let candidate = repository::find_user_by_username(&state.pool, payload.username.trim()).await?;
 
     // Always run Argon2, including for unknown users and Google-only accounts.

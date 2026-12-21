@@ -7,6 +7,7 @@ use serde::Deserialize;
 use utoipa::ToSchema;
 
 use crate::error::ApiError;
+use crate::extract::reject_nul;
 
 pub const DEFAULT_LIMIT: i64 = 20;
 pub const MAX_LIMIT: i64 = 100;
@@ -79,12 +80,7 @@ fn search_pattern(q: &str) -> Result<String, ApiError> {
             "q must be at most {MAX_SEARCH_LENGTH} characters"
         )));
     }
-    // PostgreSQL text cannot hold NUL; without this check it would be a 500.
-    if q.contains('\0') {
-        return Err(ApiError::BadRequest(
-            "q must not contain NUL characters".to_owned(),
-        ));
-    }
+    reject_nul("q", q)?;
 
     let mut pattern = String::with_capacity(q.len() + 2);
     pattern.push('%');

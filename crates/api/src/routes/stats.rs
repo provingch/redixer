@@ -1,14 +1,14 @@
 use std::collections::HashMap;
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::State;
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::auth::CurrentUser;
 use crate::error::{ApiError, ErrorBody};
-use crate::extract::ApiQuery;
+use crate::extract::{ApiQuery, LinkCode};
 use crate::repository;
 use crate::state::AppState;
 
@@ -46,7 +46,7 @@ pub struct StatsResponse {
     ),
     responses(
         (status = 200, description = "Daily click series for the requested window", body = StatsResponse),
-        (status = 400, description = "Invalid window", body = ErrorBody),
+        (status = 400, description = "Invalid window, or code with a NUL character", body = ErrorBody),
         (status = 401, description = "Authentication required", body = ErrorBody),
         (status = 404, description = "Unknown or foreign link", body = ErrorBody),
         (status = 500, description = "Unexpected failure", body = ErrorBody),
@@ -55,7 +55,7 @@ pub struct StatsResponse {
 pub async fn link_stats(
     State(state): State<AppState>,
     user: CurrentUser,
-    Path(code): Path<String>,
+    LinkCode(code): LinkCode,
     ApiQuery(query): ApiQuery<StatsQuery>,
 ) -> Result<Json<StatsResponse>, ApiError> {
     let days = query.days.unwrap_or(DEFAULT_DAYS);
