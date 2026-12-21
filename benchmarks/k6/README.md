@@ -17,6 +17,17 @@ docker build -t redixer:bench .
 benchmarks/run.sh benchmarks/results/<name> 3
 ```
 
+To compare two versions, build an image of each and run them in pairs:
+
+```bash
+benchmarks/compare.sh <image-before> <image-after> benchmarks/results/<name> 7
+```
+
+Every round runs both images back to back and swaps which one goes first.
+`compare.py` prints the median of the per-round differences. A **regression** is
+a median more than 10% worse, with at least 6 of 7 rounds worse, in `steady` p50
+or in `max` throughput.
+
 `run.sh` recreates the stack with empty volumes before every run and removes it
 at the end. The scripts only target the `api` service of that private network:
 **never point them at the public demo or at production.** Redirects are not
