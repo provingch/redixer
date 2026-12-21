@@ -50,6 +50,12 @@ alias dc='docker compose -f docker-compose.prod.yml'
    dc logs --since 5m api worker | grep -E 'WARN|ERROR'
    ```
 
+   Then create and delete a link from the web panel. If it answers `cross-origin
+   request rejected`, the log line of the same name shows the `origin` the
+   browser sent, and the `host` and `public_base_url` it was compared with. Set
+   `PUBLIC_BASE_URL` to the address people open, including `https`, or make the
+   proxy forward it with `proxy_set_header Host $host;`. Either one is enough.
+
 ## Roll back
 
 Start the previous image again. The database is not reverted:

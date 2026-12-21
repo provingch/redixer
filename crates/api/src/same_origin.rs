@@ -20,9 +20,26 @@ pub async fn enforce(State(state): State<AppState>, request: Request, next: Next
     );
     if changes_state && is_cross_origin(request.headers(), &state.config.public_base_url) {
         metrics::counter!("redixer_cross_origin_rejections_total").increment(1);
+        // Enough to tell an attack from a wrong `PUBLIC_BASE_URL` or a proxy
+        // that does not forward `Host`. No path, cookie or body is logged.
+        tracing::warn!(
+            method = %request.method(),
+            origin = ?logged(request.headers(), "origin"),
+            sec_fetch_site = ?logged(request.headers(), "sec-fetch-site"),
+            host = ?logged(request.headers(), "host"),
+            public_base_url = %state.config.public_base_url,
+            "cross-origin write rejected; origin must match public_base_url or host"
+        );
         return ApiError::CrossOrigin.into_response();
     }
     next.run(request).await
+}
+
+/// The client controls these values, so they are cut short. `?` in the log
+/// escapes line breaks and control characters.
+fn logged<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    let value = headers.get(name)?.to_str().unwrap_or("<not ASCII>");
+    Some(&value[..value.len().min(200)])
 }
 
 /// Either header is enough to reject. Clients that are not browsers send
@@ -96,6 +113,16 @@ mod tests {
             })
             .collect();
         is_cross_origin(&headers, base)
+    }
+
+    #[test]
+    fn logged_headers_are_cut_short() {
+        let mut headers = HeaderMap::new();
+        assert_eq!(super::logged(&headers, "origin"), None);
+        headers.insert("origin", HeaderValue::from_str(&"a".repeat(5000)).unwrap());
+        assert_eq!(super::logged(&headers, "origin").unwrap().len(), 200);
+        headers.insert("origin", HeaderValue::from_bytes(b"\xc3\xb1").unwrap());
+        assert_eq!(super::logged(&headers, "origin"), Some("<not ASCII>"));
     }
 
     #[test]

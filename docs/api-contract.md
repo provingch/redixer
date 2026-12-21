@@ -85,7 +85,9 @@ Notes:
   `HEAD` or `OPTIONS`. It is returned when `Sec-Fetch-Site` is present and is not
   `same-origin` or `none`, or when `Origin` is present and matches neither
   `PUBLIC_BASE_URL` nor the request's `Host`. Clients that send neither header,
-  such as curl, are allowed. A frontend must be served from the same origin.
+  such as curl, are allowed. A frontend must be served from the same origin. A
+  development proxy must keep the original `Host`; in Vite that means
+  `changeOrigin: false`, because the short form of `server.proxy` changes it.
 - `invalid_credentials` is identical for an unknown username, a Google-only
   account and a wrong password: 401, same code, same message.
 - `internal_error` returns a generic message and a `request_id`; the real error
