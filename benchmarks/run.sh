@@ -58,6 +58,12 @@ CHECKPOINT;
 SQL
   fi
 
+  if [ "$scenario" = hot-cache-limited ]; then
+    # High enough never to be reached: the check itself is what is measured.
+    compose exec -T postgres psql -q -U redixer -d redixer -v ON_ERROR_STOP=1 -c \
+      "UPDATE links SET max_scans = 1000000000 WHERE code IN (SELECT 'bench-' || n FROM generate_series(1, 1000) n)"
+  fi
+
   # Let startup and seeding settle, then record how busy the host already is.
   sleep 5
   local busy
@@ -81,7 +87,7 @@ SQL
 
   local counters
   counters=$(compose exec -T api curl -fsS http://127.0.0.1:8080/metrics |
-    grep -E '^redixer_(redirect_cache_(hits|misses|errors)|click_publish_errors|links_created|rate_limit_(rejections|errors))_total ' || true)
+    grep -E '^redixer_(redirect_cache_(hits|misses|errors)|redirect_limit_reached|scan_limit_errors|click_publish_errors|links_created|rate_limit_(rejections|errors))_total ' || true)
   python3 - "$OUT" "$file" "$round" "$busy" "$counters" <<'PY'
 import json, sys
 out, path, round_, busy, counters = sys.argv[1:]
