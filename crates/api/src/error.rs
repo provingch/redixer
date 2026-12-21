@@ -79,6 +79,7 @@ impl ApiError {
                 ValidationError::InvalidAliasLength => "invalid_alias_length",
                 ValidationError::InvalidAliasCharacters => "invalid_alias_characters",
                 ValidationError::ReservedAlias(_) => "reserved_alias",
+                ValidationError::InvalidName => "invalid_name",
                 ValidationError::ExpirationInPast => "expiration_in_past",
             },
             Self::BadRequest(_) | Self::InvalidRequest(_) => "invalid_request",

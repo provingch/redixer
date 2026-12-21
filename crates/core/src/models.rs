@@ -39,4 +39,9 @@ pub struct Link {
     pub created_at: DateTime<Utc>,
     pub expires_at: Option<DateTime<Utc>>,
     pub deleted_at: Option<DateTime<Utc>>,
+    pub name: Option<String>,
+    pub status: LinkStatus,
+    pub updated_at: DateTime<Utc>,
+    /// Internal: orders cache writes.
+    pub version: i64,
 }

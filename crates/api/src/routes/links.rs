@@ -3,16 +3,19 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use chrono::{DateTime, Utc};
-use redixer_core::Config;
-use redixer_core::validation::{validate_alias, validate_expiration, validate_target_url};
+use redixer_core::validation::{
+    validate_alias, validate_expiration, validate_name, validate_target_url,
+};
+use redixer_core::{Config, LinkStatus};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::auth::CurrentUser;
+use crate::cache::{CacheError, CachedLink};
 use crate::error::{ApiError, ErrorBody};
-use crate::extract::{ApiJson, ApiQuery, LinkCode};
+use crate::extract::{ApiJson, ApiQuery, LinkCode, present};
 use crate::listing::{ListQuery, Listing, StatusFilter};
-use crate::repository;
+use crate::repository::{self, LinkChanges};
 use crate::state::AppState;
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -20,8 +23,65 @@ pub struct CreateLinkRequest {
     url: String,
     #[serde(default)]
     alias: Option<String>,
+    /// Display name, 1 to 100 characters. Only the owner sees it.
+    #[serde(default)]
+    name: Option<String>,
     #[serde(default)]
     expires_at: Option<DateTime<Utc>>,
+}
+
+/// Fields to change. A missing field keeps its value; `null` clears `name` or
+/// `expires_at`. The code can never change, because it may be printed.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateLinkRequest {
+    /// New destination, with the same rules as on creation.
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = String, required = false)]
+    url: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<String>)]
+    name: Option<Option<String>>,
+    /// `active` or `paused`.
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = String, required = false)]
+    status: Option<LinkStatus>,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<DateTime<Utc>>)]
+    expires_at: Option<Option<DateTime<Utc>>>,
+}
+
+impl TryFrom<UpdateLinkRequest> for LinkChanges {
+    type Error = ApiError;
+
+    fn try_from(request: UpdateLinkRequest) -> Result<Self, Self::Error> {
+        let UpdateLinkRequest {
+            url,
+            name,
+            status,
+            expires_at,
+        } = request;
+        if url.is_none() && name.is_none() && status.is_none() && expires_at.is_none() {
+            return Err(ApiError::BadRequest(
+                "at least one of url, name, status or expires_at is required".to_owned(),
+            ));
+        }
+
+        if let Some(Some(expires_at)) = expires_at {
+            validate_expiration(expires_at)?;
+        }
+        Ok(Self {
+            target_url: url
+                .map(|url| validate_target_url(&url).map(String::from))
+                .transpose()?,
+            name: match name {
+                Some(Some(name)) => Some(Some(validate_name(&name)?.to_owned())),
+                other => other,
+            },
+            status,
+            expires_at,
+        })
+    }
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -31,7 +91,13 @@ pub struct LinkResponse {
     /// Absolute URL of the SVG QR endpoint for this short link.
     qr_url: String,
     target_url: String,
+    name: Option<String>,
+    /// `active` or `paused`, as chosen by the owner. Expiry is not a status here:
+    /// compare `expires_at`.
+    #[schema(value_type = String)]
+    status: LinkStatus,
     created_at: DateTime<Utc>,
+    updated_at: DateTime<Utc>,
     expires_at: Option<DateTime<Utc>>,
     total_clicks: i64,
     last_clicked_at: Option<DateTime<Utc>>,
@@ -48,7 +114,10 @@ impl LinkResponse {
                 link.code
             ),
             target_url: link.target_url.clone(),
+            name: link.name.clone(),
+            status: link.status,
             created_at: link.created_at,
+            updated_at: link.updated_at,
             expires_at: link.expires_at,
             total_clicks: 0,
             last_clicked_at: None,
@@ -71,7 +140,7 @@ impl LinkResponse {
     request_body = CreateLinkRequest,
     responses(
         (status = 201, description = "Link created", body = LinkResponse),
-        (status = 400, description = "Invalid URL, alias or expiration", body = ErrorBody),
+        (status = 400, description = "Invalid URL, alias, name or expiration", body = ErrorBody),
         (status = 401, description = "Authentication required", body = ErrorBody),
         (status = 403, description = "Request sent by a page on another origin", body = ErrorBody),
         (status = 409, description = "Alias already in use", body = ErrorBody),
@@ -89,6 +158,7 @@ pub async fn create_link(
     if let Some(alias) = alias {
         validate_alias(alias)?;
     }
+    let name = payload.name.as_deref().map(validate_name).transpose()?;
     if let Some(expires_at) = payload.expires_at {
         validate_expiration(expires_at)?;
     }
@@ -98,6 +168,7 @@ pub async fn create_link(
         user.id,
         target_url.as_str(),
         alias,
+        name,
         payload.expires_at,
     )
     .await?;
@@ -139,6 +210,54 @@ pub async fn get_link(
     Ok(Json(response))
 }
 
+/// Changes a link without changing its code, so printed QR codes keep working.
+#[utoipa::path(
+    patch,
+    path = "/api/links/{code}",
+    tags = ["links"],
+    params(("code" = String, Path, description = "Short code or custom alias")),
+    request_body = UpdateLinkRequest,
+    responses(
+        (status = 200, description = "Updated link", body = LinkResponse),
+        (status = 400, description = "Empty or invalid change", body = ErrorBody),
+        (status = 401, description = "Authentication required", body = ErrorBody),
+        (status = 403, description = "Request sent by a page on another origin", body = ErrorBody),
+        (status = 404, description = "Unknown or foreign link", body = ErrorBody),
+        (status = 429, description = "Rate limit exceeded", body = ErrorBody),
+        (status = 500, description = "Unexpected failure", body = ErrorBody),
+    )
+)]
+pub async fn update_link(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    LinkCode(code): LinkCode,
+    ApiJson(payload): ApiJson<UpdateLinkRequest>,
+) -> Result<Json<LinkResponse>, ApiError> {
+    let changes = LinkChanges::try_from(payload)?;
+
+    let link = finish({
+        let state = state.clone();
+        async move {
+            let link = repository::update_link(&state.pool, user.id, &code, &changes).await?;
+            if let (Some(link), Some(cache)) = (&link, &state.cache) {
+                let entry = CachedLink::from(link);
+                report_cache_write("update", &code, cache.store(&code, &entry).await);
+            }
+            Ok(link)
+        }
+    })
+    .await?
+    .ok_or(ApiError::NotFound)?;
+    metrics::counter!("redixer_links_updated_total").increment(1);
+
+    let stats = repository::find_stats(&state.pool, &link.code).await?;
+    let mut response = LinkResponse::from_link(&link, &state.config);
+    response.total_clicks = stats.total_clicks;
+    response.last_clicked_at = stats.last_clicked_at;
+
+    Ok(Json(response))
+}
+
 #[utoipa::path(
     delete,
     path = "/api/links/{code}",
@@ -158,24 +277,51 @@ pub async fn delete_link(
     user: CurrentUser,
     LinkCode(code): LinkCode,
 ) -> Result<StatusCode, ApiError> {
-    if !repository::soft_delete(&state.pool, user.id, &code).await? {
+    let deleted = finish(async move {
+        let deleted = repository::soft_delete(&state.pool, user.id, &code).await?;
+        if deleted && let Some(cache) = &state.cache {
+            report_cache_write("delete", &code, cache.invalidate(&code).await);
+        }
+        Ok(deleted)
+    })
+    .await?;
+    if !deleted {
         return Err(ApiError::NotFound);
     }
     metrics::counter!("redixer_links_deleted_total").increment(1);
 
-    if let Some(cache) = &state.cache
-        && let Err(error) = cache.invalidate(&code).await
-    {
-        // The database is the source of truth; a failed tombstone only means a
-        // stale redirect may survive until its TTL expires.
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Runs a write to the end even if the client disconnects. Otherwise the
+/// request could be dropped between the database and the cache, leaving the
+/// previous redirect cached.
+async fn finish<T: Send + 'static>(
+    write: impl Future<Output = Result<T, sqlx::Error>> + Send + 'static,
+) -> Result<T, ApiError> {
+    match tokio::spawn(write).await {
+        Ok(result) => Ok(result?),
+        Err(error) => {
+            tracing::error!(error = %error, "link write task failed");
+            Err(ApiError::Internal)
+        }
+    }
+}
+
+/// The database is the source of truth and already has the change, so a failed
+/// cache write does not fail the request. The previous redirect may survive
+/// until its TTL expires.
+fn report_cache_write(operation: &'static str, code: &str, result: Result<(), CacheError>) {
+    if let Err(error) = result {
+        metrics::counter!("redixer_cache_write_errors_total", "operation" => operation)
+            .increment(1);
         tracing::warn!(
             error = %error,
             code = %code,
-            "failed to invalidate redirect cache after delete"
+            operation,
+            "failed to update the redirect cache; the previous redirect may survive until its TTL"
         );
     }
-
-    Ok(StatusCode::NO_CONTENT)
 }
 
 /// One page of links plus the total that matches the filters.
@@ -196,7 +342,7 @@ pub struct LinkListResponse {
         ("limit" = Option<i64>, Query, description = "Page size, 1-100; defaults to 20", minimum = 1, maximum = 100),
         ("offset" = Option<i64>, Query, description = "Links to skip; defaults to 0", minimum = 0),
         ("q" = Option<String>, Query, description = "Case-insensitive literal search in code and target URL; empty means no filter", max_length = 200),
-        ("status" = Option<StatusFilter>, Query, description = "`expired` is derived from `expires_at`"),
+        ("status" = Option<StatusFilter>, Query, description = "Exactly one applies to each link; `expired` is derived from `expires_at` and takes precedence"),
     ),
     responses(
         (status = 200, description = "Page of links, newest first", body = LinkListResponse),

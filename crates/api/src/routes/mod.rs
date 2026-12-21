@@ -46,7 +46,9 @@ pub fn router(state: AppState) -> Router {
         .route("/links", get(links::list_links))
         .route(
             "/links/{code}",
-            get(links::get_link).delete(links::delete_link),
+            get(links::get_link)
+                .patch(links::update_link)
+                .delete(links::delete_link),
         )
         .route("/links/{code}/stats", get(stats::link_stats))
         .route("/links/{code}/qr", get(qr::qr_code))

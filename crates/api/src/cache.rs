@@ -4,7 +4,7 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use redis::aio::ConnectionManager;
 use redis::{AsyncCommands, Script};
-use redixer_core::LinkStatus;
+use redixer_core::{Link, LinkStatus};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -60,6 +60,17 @@ pub struct CachedLink {
     pub target_url: String,
     pub status: LinkStatus,
     pub expires_at: Option<DateTime<Utc>>,
+}
+
+impl From<&Link> for CachedLink {
+    fn from(link: &Link) -> Self {
+        Self {
+            version: link.version,
+            target_url: link.target_url.clone(),
+            status: link.status,
+            expires_at: link.expires_at,
+        }
+    }
 }
 
 /// Cache-aside storage for redirect targets.

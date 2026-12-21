@@ -1,6 +1,6 @@
 # API contract
 
-Status: B1b. This document describes the client-facing HTTP surface. The
+Status: B2, in progress. This document describes the client-facing HTTP surface. The
 OpenAPI document served at `GET /api/openapi.json` is the machine-readable
 version of the same contract and is generated from the annotated handlers.
 
@@ -54,6 +54,7 @@ Every 4xx or 5xx response under `/api/*` uses one shape:
 | Alias with invalid characters | 400 | `invalid_alias_characters` |
 | Reserved alias | 400 | `reserved_alias` |
 | Expiration in the past | 400 | `expiration_in_past` |
+| Name empty, too long or with control characters | 400 | `invalid_name` |
 | Malformed JSON, invalid query, wrong content type | 400 | `invalid_request` |
 | Pagination outside its bounds | 400 | `invalid_pagination` |
 | Alias already in use | 409 | `alias_taken` |
@@ -73,7 +74,7 @@ Notes:
   (for example an unparseable body or the 413 payload limit).
 - NUL (`\u0000` in JSON, `%00` in a URL) is never accepted in text that is stored
   or searched. It returns `invalid_request` in `username`, `q` and `{code}`,
-  `invalid_alias_characters` in `alias`, and `invalid_url` in the host of `url`;
+  `invalid_alias_characters` in `alias`, `invalid_name` in `name`, and `invalid_url` in the host of `url`;
   elsewhere in `url` it is stored percent-encoded. Passwords may contain it.
 - `invalid_pagination` only covers `limit` and `offset` of `GET /api/links`.
 - `email_linked` is only produced inside the Google sign-in flow, after Google
@@ -109,6 +110,7 @@ under `/api`.
 | `POST` | `/api/links` | yes | 201 `LinkResponse` |
 | `GET` | `/api/links` | yes | 200 `LinkListResponse`; see [Listing](#listing) |
 | `GET` | `/api/links/{code}` | yes | 200 `LinkResponse` with `qr_url` and real counters |
+| `PATCH` | `/api/links/{code}` | yes | 200 `LinkResponse`; see [Editing](#editing) |
 | `DELETE` | `/api/links/{code}` | yes | 204; soft delete |
 | `GET` | `/api/links/{code}/stats` | yes | 200 `StatsResponse` |
 | `GET` | `/api/links/{code}/qr` | yes | 200 `image/svg+xml` |
@@ -139,6 +141,35 @@ Notes:
 - There is no Swagger UI route. `/metrics`, `/` and `/favicon.ico` are
   operational or frontend routes and are excluded from the OpenAPI document.
 
+## Editing
+
+`PATCH /api/links/{code}` changes a link without changing its code, so printed
+QR codes keep working. The body has one or more of these fields:
+
+| Field | Value | `null` |
+| --- | --- | --- |
+| `url` | New destination, validated exactly like on creation | rejected |
+| `name` | Display name, 1 to 100 characters after trimming | clears it |
+| `status` | `active` or `paused` | rejected |
+| `expires_at` | Future date | removes the expiry |
+
+- A missing field keeps its value. An empty body, an unknown field or an attempt
+  to change `code` returns 400 `invalid_request`. If any field is invalid,
+  nothing changes.
+- An expired link can be edited, and extending it makes it work again. Unknown,
+  deleted and foreign links are a 404.
+- Concurrent edits of different fields are all kept. For the same field, the last
+  one wins.
+- `/{code}` answers 410 while the link is paused.
+- **The change is normally visible at once.** If Redis fails after PostgreSQL has
+  saved the change, the response is still 200, but the previous destination or
+  state can keep being served for up to `REDIXER_CACHE_TTL_SECONDS` (one hour by
+  default). The same applies to `DELETE`. The server logs it and counts it in
+  `redixer_cache_write_errors_total`.
+
+`POST /api/links` also accepts `name`. In `LinkResponse`, `status` is the state
+chosen by the owner; whether the link has expired depends on `expires_at`.
+
 ## Listing
 
 `GET /api/links` returns one page of `LinkResponse` items, newest first:
@@ -161,9 +192,9 @@ Optional filters:
 - `q` searches the code and the target URL, ignoring case. It accepts up to 200
   characters; `\`, `%` and `_` match literally, and an empty value means no
   filter. NUL characters are rejected.
-- `status` is `active` or `expired`. `expired` is derived from `expires_at`; it
-  is not a stored state. In B2, `active` will mean "active state and not
-  expired".
+- `status` is `active`, `paused` or `expired`. Each link matches exactly one:
+  `expired` if its date has passed, even if it is also paused; otherwise the
+  state chosen by the owner.
 
 An invalid filter returns 400 `invalid_request`.
 
@@ -185,9 +216,9 @@ a dependency is down.
     "soft_delete": true,
     "stats_daily": true,
     "list_query": true,
-    "dynamic_qr": false,
-    "link_name": false,
-    "link_status": false,
+    "dynamic_qr": true,
+    "link_name": true,
+    "link_status": true,
     "scan_limit": false,
     "rich_analytics": false,
     "public_stats": false,
@@ -200,6 +231,7 @@ a dependency is down.
     "url_max_length": 2048,
     "alias_min_length": 3,
     "alias_max_length": 32,
+    "name_max_length": 100,
     "stats_default_days": 7,
     "stats_max_days": 90,
     "list_default_limit": 20,
@@ -223,9 +255,9 @@ this object as a contract and should hide actions whose flag is `false`.
 | `soft_delete` | `DELETE` hides a link without reusing its code. | B1a, active |
 | `stats_daily` | Daily click series are available through `/stats`. | B1a, active |
 | `list_query` | Listing uses the paginated/filterable envelope. | B1b, active |
-| `dynamic_qr` | QR target can be changed without changing the short code. | B2 |
-| `link_name` | Links have an editable display name. | B2 |
-| `link_status` | Links have an active/paused state. | B2 |
+| `dynamic_qr` | QR target can be changed without changing the short code. | B2, active |
+| `link_name` | Links have an editable display name. | B2, active |
+| `link_status` | Links have an active/paused state. | B2, active |
 | `scan_limit` | Links enforce a maximum number of scans. | B2 |
 | `rich_analytics` | Additional analytics beyond total and daily clicks. | Planned, B3 |
 | `public_stats` | Public shareable statistics page. | Planned, B3 |

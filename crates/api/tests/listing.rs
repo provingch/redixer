@@ -110,7 +110,6 @@ async fn invalid_parameters_are_rejected_with_stable_codes() {
     for query in [
         "limit=abc",
         "offset=1.5",
-        "status=paused",
         "status=ACTIVE",
         "q=%00",
         long.as_str(),

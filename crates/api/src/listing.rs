@@ -15,11 +15,23 @@ pub const MAX_LIMIT: i64 = 100;
 pub const MAX_SEARCH_LENGTH: usize = 200;
 
 /// Status filter. `expired` is derived from `expires_at`; it is never stored.
+/// The three values do not overlap: an expired link is neither of the others.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum StatusFilter {
     Active,
+    Paused,
     Expired,
+}
+
+impl StatusFilter {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::Paused => "paused",
+            Self::Expired => "expired",
+        }
+    }
 }
 
 /// Raw query string. Signed integers let `limit=-1` reach the bounds check and

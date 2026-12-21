@@ -127,8 +127,7 @@ Filters:
   characters. An empty `q` means no filter. `\`, `%` and `_` are escaped and the
   query uses an explicit `ESCAPE`, so they match literally.
 - `status` accepts `active` and `expired`. `expired` is derived from
-  `expires_at` and never stored. In B2, `active` will mean "active state and
-  not expired".
+  `expires_at` and never stored. Since B2 there is also `paused`; see D9.
 
 An invalid filter returns 400 `invalid_request`.
 
@@ -221,3 +220,18 @@ the behaviour is designed.
 
 These phases are separate from the numbered phases (1–6) of the original
 backend in `docs/architecture.md` and the README.
+
+## D9 — Editable links
+
+- **One migration per pull request, only with what it uses.** `name`, `status`
+  and `updated_at` ship with `PATCH`; `max_scans` ships with the scan limit, not
+  before.
+- **A `version` column orders cache writes.** It grows inside the `UPDATE`, under
+  the row lock, so two edits never share a value. `updated_at` is for people: two
+  edits can have timestamps in the opposite order.
+- **An edit writes the cache instead of deleting the entry.** After a delete, a
+  slow reader could store the old destination again.
+- **The listing status is a partition.** An expired link is only `expired`, even
+  if it is paused, so the three filters add up to the whole list.
+- **The QR and the detail of an expired or paused link stay available** to its
+  owner. This replaces the 410 `link_expired` of B1.
